@@ -26,9 +26,9 @@ public final class AnkiGateway {
  }
  public long totalReps(long deckId){
   long total=0;
-  try(Cursor c=context.getContentResolver().query(CARDS,new String[]{"reps"},"deck:"+deckId,null,null)){
+  try(Cursor c=context.getContentResolver().query(CARDS,new String[]{"deck_id","reps"},null,null,null)){
    if(c==null) throw new IllegalStateException("No AnkiDroid cards");
-   while(c.moveToNext()) total+=c.getLong(0);
+   while(c.moveToNext()) if(c.getLong(0)==deckId) total+=c.getLong(1);
   } return total;
  }
  public boolean reviewCompletedSince(long baseline,long deckId){ return ReviewGate.completed(baseline,totalReps(deckId)); }

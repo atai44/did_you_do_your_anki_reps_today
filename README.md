@@ -1,4 +1,4 @@
-[did you do your Anki today](https://github.com/atai44/did_you_do_your_anki_reps_today/raw/refs/heads/main/releases/anki-gate-0.1.3.apk)
+[did you do your Anki today](https://github.com/atai44/did_you_do_your_anki_reps_today/raw/refs/heads/main/releases/anki-gate-0.2.0.apk)
 
 ## Build
 
