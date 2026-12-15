@@ -11,7 +11,8 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
-import android.webkit.WebView;
+import android.text.Html;
+import android.widget.ScrollView;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -38,7 +39,7 @@ final class ReviewOverlay {
 
     private View root;
     private TextView header, status;
-    private WebView web;
+    private TextView cardText;
     private LinearLayout buttons;
     private Button skip;
     private boolean busy, released;
@@ -97,8 +98,7 @@ final class ReviewOverlay {
 
     void hide() {
         if (root == null) return;
-        wm.removeView(root);
-        web.destroy();
+        wm.removeViewImmediate(root);
         root = null;
         card = null;
         onClosed.run();
@@ -125,10 +125,15 @@ final class ReviewOverlay {
         header.setTextSize(14);
         col.addView(header);
 
-        web = new WebView(context);
-        web.getSettings().setJavaScriptEnabled(false);
-        web.setBackgroundColor(context.getColor(R.color.paper));
-        col.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        ScrollView scroll = new ScrollView(context);
+        scroll.setFillViewport(true);
+        cardText = new TextView(context);
+        cardText.setTextColor(context.getColor(R.color.ink));
+        cardText.setTextSize(22);
+        cardText.setGravity(Gravity.CENTER);
+        cardText.setPadding(0, pad, 0, pad);
+        scroll.addView(cardText, new FrameLayout.LayoutParams(-1, -2));
+        col.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
         status = new TextView(context);
         status.setTextColor(context.getColor(R.color.ink));
@@ -161,7 +166,7 @@ final class ReviewOverlay {
         card = c;
         shownAt = SystemClock.elapsedRealtime();
         header.setText(goal > 1 ? "Anki review · " + (done + 1) + " of " + goal : "Anki review");
-        render(c.question, c.css);
+        render(c.question);
         buttons.removeAllViews();
         Button show = button("Show answer");
         show.setOnClickListener(v -> showAnswer());
@@ -169,7 +174,7 @@ final class ReviewOverlay {
     }
 
     private void showAnswer() {
-        render(card.answer, card.css);
+        render(card.answer);
         buttons.removeAllViews();
         String[] labels = CardHtml.labels(card.buttons);
         for (int i = 0; i < labels.length; i++) {
@@ -216,12 +221,9 @@ final class ReviewOverlay {
         });
     }
 
-    private void render(String html, String css) {
-        String page = "<!doctype html><html><head><meta name=viewport content='width=device-width,initial-scale=1'>"
-                + "<style>body{margin:0;padding:12px;font:20px sans-serif;text-align:center;color:#202124;background:#FAFAFA}"
-                + "img{max-width:100%;height:auto}</style><style>" + css + "</style></head>"
-                + "<body class='card'>" + CardHtml.clean(html) + "</body></html>";
-        web.loadDataWithBaseURL(null, page, "text/html", "utf-8", null);
+    private void render(String html) {
+        cardText.setText(Html.fromHtml(CardHtml.clean(html), Html.FROM_HTML_MODE_COMPACT));
+        ((ScrollView) cardText.getParent()).scrollTo(0, 0);
     }
 
     private Button button(String text) {

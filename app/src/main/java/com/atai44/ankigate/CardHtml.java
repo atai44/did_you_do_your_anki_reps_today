@@ -4,10 +4,22 @@ package com.atai44.ankigate;
 final class CardHtml {
     private CardHtml() { }
 
-    /** Audio can't be played here, so drop [sound:…] / [anki:play:…] tags instead of showing them as text. */
+    /**
+     * Turns AnkiDroid's rendered card HTML into the simple HTML a TextView can show:
+     * drops styles, scripts and audio tags, shows furigana as base(reading), marks images
+     * (AnkiDroid's media folder isn't readable by other apps) and turns the answer
+     * divider into a line.
+     */
     static String clean(String html) {
         if (html == null) return "";
-        return html.replaceAll("\\[(?:sound|anki:play):[^\\]]*\\]", "");
+        return html
+                .replaceAll("(?is)<(style|script)\\b[^>]*>.*?</\\1\\s*>", "")
+                .replaceAll("\\[(?:sound|anki:play):[^\\]]*\\]", "")
+                .replaceAll("(?is)<rp\\b[^>]*>.*?</rp\\s*>", "")
+                .replaceAll("(?is)<rt\\b[^>]*>(.*?)</rt\\s*>", "($1)")
+                .replaceAll("(?i)<img\\b[^>]*>", "[image]")
+                .replaceAll("(?i)<hr\\b[^>]*>", "<br>――――<br>")
+                .trim();
     }
 
     /** Button labels Anki uses for 2, 3 or 4 answer buttons. */

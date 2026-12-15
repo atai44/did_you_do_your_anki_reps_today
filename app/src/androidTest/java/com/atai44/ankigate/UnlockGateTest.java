@@ -39,6 +39,7 @@ public class UnlockGateTest {
     private static final Uri BASE = Uri.parse("content://com.ichi2.anki.flashcards");
     private static final long SHOW_TIMEOUT = 60_000;   // AnkiDroid cold start on a slow emulator
     private static final long GONE_TIMEOUT = 30_000;
+    private static final long RENDER_TIMEOUT = 60_000;  // WebView renderer start-up under software emulation
 
     private Context context;
     private ContentResolver cr;
@@ -52,6 +53,7 @@ public class UnlockGateTest {
         shell("pm grant " + PKG + " " + Anki.PERMISSION);
         shell("appops set " + PKG + " SYSTEM_ALERT_WINDOW allow");
         shell("settings put system screen_off_timeout 1800000");
+        shell("locksettings set-disabled false");   // a swipe lock screen, like most phones
         prefs = new Prefs(context);
         GateService.stop(context);
         device.pressHome();
@@ -70,8 +72,8 @@ public class UnlockGateTest {
 
         unlock();
         assertNotNull("card should cover the screen after unlock", device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
+        assertTrue("question text should render", device.wait(Until.hasObject(By.textContains("Question unlock")), RENDER_TIMEOUT));
         screenshot("1-question");
-        assertTrue(device.hasObject(By.textContains("Question unlock")));
 
         device.pressBack();
         device.pressHome();
@@ -80,7 +82,7 @@ public class UnlockGateTest {
         device.findObject(By.text("Show answer")).click();
         UiObject2 good = device.wait(Until.findObject(easeButton("Good")), 10_000);
         assertNotNull(good);
-        assertTrue(device.hasObject(By.textContains("Answer unlock")));
+        assertTrue("answer text should render", device.wait(Until.hasObject(By.textContains("Answer unlock")), RENDER_TIMEOUT));
         screenshot("2-answer");
         good.click();
 
@@ -132,6 +134,21 @@ public class UnlockGateTest {
         device.findObject(By.text("Hold to skip")).longClick();
         assertTrue(device.wait(Until.gone(By.text("Show answer")), GONE_TIMEOUT));
         assertEquals(before, totalReps(deck));
+    }
+
+    @Test public void worksWithNoLockScreen() throws Exception {
+        long deck = deckWith("nolock", 1);
+        enable(deck, 1);
+        shell("locksettings set-disabled true");
+        try {
+            unlock();
+            assertNotNull(device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
+            device.findObject(By.text("Show answer")).click();
+            device.wait(Until.findObject(easeButton("Good")), 10_000).click();
+            assertTrue(device.wait(Until.gone(easeButton("Good")), GONE_TIMEOUT));
+        } finally {
+            shell("locksettings set-disabled false");
+        }
     }
 
     @Test public void nothingDueNeverBlocks() throws Exception {

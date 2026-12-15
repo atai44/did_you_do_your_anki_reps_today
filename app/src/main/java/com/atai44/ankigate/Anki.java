@@ -32,10 +32,9 @@ final class Anki {
         final String[] nextTimes;
         final String question;
         final String answer;
-        final String css;
-        Card(long noteId, int ord, int buttons, String[] nextTimes, String question, String answer, String css) {
+        Card(long noteId, int ord, int buttons, String[] nextTimes, String question, String answer) {
             this.noteId = noteId; this.ord = ord; this.buttons = buttons; this.nextTimes = nextTimes;
-            this.question = question; this.answer = answer; this.css = css;
+            this.question = question; this.answer = answer;
         }
     }
 
@@ -92,7 +91,7 @@ final class Anki {
             question = c.getString(0);
             answer = c.getString(1);
         }
-        return new Card(noteId, ord, buttons, times, question, answer, css(noteId));
+        return new Card(noteId, ord, buttons, times, question, answer);
     }
 
     /** Records the answer in AnkiDroid exactly as its own reviewer would. ease is 1..buttons. */
@@ -103,23 +102,6 @@ final class Anki {
         v.put("answer_ease", ease);
         v.put("time_taken", millis);
         if (resolver.update(SCHEDULE, v, null, null) != 1) throw new IllegalStateException("AnkiDroid did not record the answer");
-    }
-
-    private String css(long noteId) {
-        try {
-            long mid;
-            try (Cursor c = resolver.query(Uri.withAppendedPath(BASE, "notes/" + noteId), new String[] {"mid"}, null, null, null)) {
-                if (c == null || !c.moveToFirst()) return "";
-                mid = c.getLong(0);
-            }
-            try (Cursor c = resolver.query(Uri.withAppendedPath(BASE, "models/" + mid), new String[] {"css"}, null, null, null)) {
-                if (c == null || !c.moveToFirst()) return "";
-                String css = c.getString(0);
-                return css == null ? "" : css;
-            }
-        } catch (RuntimeException e) {
-            return "";
-        }
     }
 
     static String[] parseTimes(String json, int buttons) {

@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.KeyguardManager;
 import android.app.Service;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -14,8 +15,8 @@ import android.os.Build;
 import android.os.IBinder;
 
 /**
- * Keeps an ACTION_USER_PRESENT receiver alive (it can't be declared in the manifest)
- * and shows the review overlay every time the phone is unlocked.
+ * Keeps unlock receivers alive (they can't be declared in the manifest) and shows
+ * the review overlay every time the phone is unlocked.
  */
 public class GateService extends Service {
     static final String ACTION_SHOW_NOW = "com.atai44.ankigate.SHOW_NOW";
@@ -23,7 +24,13 @@ public class GateService extends Service {
 
     private ReviewOverlay overlay;
     private final BroadcastReceiver unlock = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { overlay.show(false); }
+        @Override public void onReceive(Context c, Intent i) {
+            // USER_PRESENT means the lock screen was passed. Phones with no lock screen
+            // never send it, so for those the screen turning on counts as the unlock.
+            if (Intent.ACTION_USER_PRESENT.equals(i.getAction()) || !getSystemService(KeyguardManager.class).isKeyguardLocked()) {
+                overlay.show(false);
+            }
+        }
     };
 
     static void start(Context context) {
@@ -41,7 +48,9 @@ public class GateService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         overlay = new ReviewOverlay(this, () -> { if (!new Prefs(this).enabled()) stopSelf(); });
-        registerReceiver(unlock, new IntentFilter(Intent.ACTION_USER_PRESENT));
+        IntentFilter filter = new IntentFilter(Intent.ACTION_USER_PRESENT);
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        registerReceiver(unlock, filter);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
