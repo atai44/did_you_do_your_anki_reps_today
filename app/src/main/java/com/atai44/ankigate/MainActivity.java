@@ -6,6 +6,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -13,11 +14,12 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
+import android.widget.Switch;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Settings: grant what's needed, pick a deck, turn the gate on or off. */
+/** Settings: grant what's needed, order the decks, turn the gate on or off. */
 public class MainActivity extends Activity {
     private static final int[] CARD_COUNTS = {1, 3, 5, 10};
     private Anki anki;
@@ -50,26 +52,22 @@ public class MainActivity extends Activity {
         scroll.addView(root);
         setContentView(scroll);
 
-        text("Anki Gate", 26);
-        text("Answer an AnkiDroid card every time you unlock your phone.", 15).setTextColor(getColor(R.color.muted));
+        text("Anki Jail", 26);
 
         // Each step returns early so only the next thing to do is shown.
         if (!anki.installed()) {
-            text("Install AnkiDroid first.", 17);
-            action("Get AnkiDroid", () -> open(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + Anki.PACKAGE)),
+            action("Install AnkiDroid", () -> open(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + Anki.PACKAGE)),
                     new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + Anki.PACKAGE))));
             disableIfOn();
             return;
         }
         if (!anki.hasPermission()) {
-            text("Allow Anki Gate to read and answer your AnkiDroid cards.", 17);
             action("Allow AnkiDroid access", () -> requestPermissions(new String[] {Anki.PERMISSION}, 1));
             disableIfOn();
             return;
         }
         if (!Settings.canDrawOverlays(this)) {
-            text("Allow Anki Gate to display over other apps so the card can appear when you unlock.", 17);
-            action("Open setting", () -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
+            action("Allow display over other apps", () -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
             disableIfOn();
             return;
         }
@@ -77,7 +75,7 @@ public class MainActivity extends Activity {
         try {
             decks = anki.decks();
         } catch (RuntimeException e) {
-            text("Couldn't reach AnkiDroid. Open AnkiDroid once to finish its setup, then come back.", 17);
+            text("Can't reach AnkiDroid", 17);
             action("Open AnkiDroid", () -> {
                 Intent i = getPackageManager().getLaunchIntentForPackage(Anki.PACKAGE);
                 if (i != null) startActivity(i);
@@ -85,13 +83,20 @@ public class MainActivity extends Activity {
             return;
         }
 
-        label("Deck");
-        deckPicker(decks);
+        label("Decks");
+        deckPriority(decks);
         label("Cards per unlock");
         countPicker();
+        Switch times = new Switch(this);
+        times.setText("Show intervals");
+        times.setTextSize(16);
+        times.setTextColor(getColor(R.color.ink));
+        times.setPadding(0, pad / 2, 0, pad / 2);
+        times.setChecked(prefs.showIntervals());
+        times.setOnCheckedChangeListener((b, on) -> prefs.setShowIntervals(on));
+        root.addView(times);
 
         boolean on = prefs.enabled();
-        text(on ? "On — a card appears each time you unlock." : "Off", 17).setPadding(0, pad, 0, pad / 2);
         action(on ? "Turn off" : "Turn on", () -> {
             prefs.setEnabled(!on);
             if (!on) {
@@ -103,22 +108,65 @@ public class MainActivity extends Activity {
             draw();
         });
         action("Try it now", () -> GateService.showNow(this));
-        text("Nothing due? Your phone unlocks normally. Can't reach AnkiDroid? It never blocks you.", 13)
-                .setTextColor(getColor(R.color.muted));
     }
 
-    private void deckPicker(List<Anki.Deck> decks) {
-        ArrayList<Anki.Deck> items = new ArrayList<>();
-        items.add(new Anki.Deck(0, "Current AnkiDroid deck"));
-        items.addAll(decks);
-        Spinner s = new Spinner(this);
-        s.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, items));
-        for (int i = 0; i < items.size(); i++) if (items.get(i).id == prefs.deckId()) s.setSelection(i);
-        s.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { prefs.setDeckId(items.get(pos).id); }
-            @Override public void onNothingSelected(AdapterView<?> p) { }
+    /** Decks in priority order, each with up / down / remove, then a picker to add another. */
+    private void deckPriority(List<Anki.Deck> all) {
+        List<Long> order = prefs.decks();
+        if (order.isEmpty()) text("Current AnkiDroid deck", 16).setTextColor(getColor(R.color.muted));
+        for (int i = 0; i < order.size(); i++) {
+            int at = i;
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView name = new TextView(this);
+            name.setText((i + 1) + ". " + deckName(all, order.get(i)));
+            name.setTextSize(16);
+            name.setTextColor(getColor(R.color.ink));
+            row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(small("↑", "Move up", i > 0, () -> move(order, at, at - 1)));
+            row.addView(small("↓", "Move down", i < order.size() - 1, () -> move(order, at, at + 1)));
+            row.addView(small("✕", "Remove", true, () -> { order.remove(at); prefs.setDecks(order); draw(); }));
+            root.addView(row);
+        }
+        ArrayList<Anki.Deck> addable = new ArrayList<>();
+        for (Anki.Deck d : all) if (!order.contains(d.id)) addable.add(d);
+        if (addable.isEmpty()) return;
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        Spinner picker = new Spinner(this);
+        picker.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, addable));
+        row.addView(picker, new LinearLayout.LayoutParams(0, -2, 1));
+        Button add = new Button(this);
+        add.setAllCaps(false);
+        add.setText("Add");
+        add.setOnClickListener(v -> {
+            Anki.Deck d = (Anki.Deck) picker.getSelectedItem();
+            if (d != null) { order.add(d.id); prefs.setDecks(order); draw(); }
         });
-        root.addView(s);
+        row.addView(add);
+        root.addView(row);
+    }
+
+    private void move(List<Long> order, int from, int to) {
+        order.add(to, order.remove(from));
+        prefs.setDecks(order);
+        draw();
+    }
+
+    private static String deckName(List<Anki.Deck> all, long id) {
+        for (Anki.Deck d : all) if (d.id == id) return d.name;
+        return "(deleted deck)";
+    }
+
+    private Button small(String label, String description, boolean enabled, Runnable r) {
+        Button b = new Button(this, null, android.R.attr.borderlessButtonStyle);
+        b.setText(label);
+        b.setContentDescription(description);
+        b.setEnabled(enabled);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setOnClickListener(v -> r.run());
+        return b;
     }
 
     private void countPicker() {

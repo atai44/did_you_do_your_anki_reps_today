@@ -64,12 +64,11 @@ public class GateService extends Service {
 
     private void goForeground() {
         NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Anki Gate running", NotificationManager.IMPORTANCE_MIN));
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Anki Jail running", NotificationManager.IMPORTANCE_MIN));
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
-                .setContentTitle("Anki Gate is on")
-                .setContentText("A card appears each time you unlock")
+                .setContentTitle("Anki Jail is on")
                 .setContentIntent(open)
                 .setOngoing(true)
                 .build();

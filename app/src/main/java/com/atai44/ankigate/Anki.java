@@ -32,9 +32,10 @@ final class Anki {
         final String[] nextTimes;
         final String question;
         final String answer;
-        Card(long noteId, int ord, int buttons, String[] nextTimes, String question, String answer) {
+        final String css;
+        Card(long noteId, int ord, int buttons, String[] nextTimes, String question, String answer, String css) {
             this.noteId = noteId; this.ord = ord; this.buttons = buttons; this.nextTimes = nextTimes;
-            this.question = question; this.answer = answer;
+            this.question = question; this.answer = answer; this.css = css;
         }
     }
 
@@ -69,6 +70,16 @@ final class Anki {
         return decks;
     }
 
+    /** The next due card from the first deck in priority order that has one, or null. Empty list = AnkiDroid's current deck. */
+    Card nextCard(List<Long> priority) {
+        if (priority.isEmpty()) return nextCard(0);
+        for (long deck : priority) {
+            Card c = nextCard(deck);
+            if (c != null) return c;
+        }
+        return null;
+    }
+
     /** The next card AnkiDroid would show for this deck, or null if nothing is due. deckId 0 = AnkiDroid's current deck. */
     Card nextCard(long deckId) {
         String selection = deckId == 0 ? "limit=1" : "limit=1,deckID=" + deckId;
@@ -91,7 +102,25 @@ final class Anki {
             question = c.getString(0);
             answer = c.getString(1);
         }
-        return new Card(noteId, ord, buttons, times, question, answer);
+        return new Card(noteId, ord, buttons, times, question, answer, css(noteId));
+    }
+
+    /** The note type's styling, so the card looks the way it does in AnkiDroid. */
+    private String css(long noteId) {
+        try {
+            long mid;
+            try (Cursor c = resolver.query(Uri.withAppendedPath(BASE, "notes/" + noteId), new String[] {"mid"}, null, null, null)) {
+                if (c == null || !c.moveToFirst()) return "";
+                mid = c.getLong(0);
+            }
+            try (Cursor c = resolver.query(Uri.withAppendedPath(BASE, "models/" + mid), new String[] {"css"}, null, null, null)) {
+                if (c == null || !c.moveToFirst()) return "";
+                String css = c.getString(0);
+                return css == null ? "" : css;
+            }
+        } catch (RuntimeException e) {
+            return "";
+        }
     }
 
     /** Records the answer in AnkiDroid exactly as its own reviewer would. ease is 1..buttons. */

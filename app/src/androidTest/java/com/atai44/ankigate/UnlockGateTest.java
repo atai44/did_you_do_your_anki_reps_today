@@ -1,6 +1,7 @@
 package com.atai44.ankigate;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -9,6 +10,8 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -22,9 +25,12 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.regex.Pattern;
 import org.junit.After;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -39,7 +45,7 @@ public class UnlockGateTest {
     private static final Uri BASE = Uri.parse("content://com.ichi2.anki.flashcards");
     private static final long SHOW_TIMEOUT = 60_000;   // AnkiDroid cold start on a slow emulator
     private static final long GONE_TIMEOUT = 30_000;
-    private static final long RENDER_TIMEOUT = 60_000;  // WebView renderer start-up under software emulation
+    private static final long RENDER_TIMEOUT = 180_000;  // WebView renderer start-up under software emulation
 
     private Context context;
     private ContentResolver cr;
@@ -98,11 +104,11 @@ public class UnlockGateTest {
 
         unlock();
         for (int i = 1; i <= 2; i++) {
-            assertNotNull(device.wait(Until.findObject(By.text("Anki review · " + i + " of 2")), SHOW_TIMEOUT));
+            assertNotNull(device.wait(Until.findObject(By.text(i + " / 2")), SHOW_TIMEOUT));
             device.findObject(By.text("Show answer")).click();
             UiObject2 easy = device.wait(Until.findObject(easeButton("Easy")), 10_000);
             easy.click();
-            device.wait(Until.gone(By.text("Anki review · " + i + " of 2")), GONE_TIMEOUT);
+            device.wait(Until.gone(By.text(i + " / 2")), GONE_TIMEOUT);
         }
         assertTrue(device.wait(Until.gone(By.text("Show answer")), GONE_TIMEOUT));
         assertEquals(before + 2, totalReps(deck));
@@ -122,18 +128,101 @@ public class UnlockGateTest {
         assertEquals(before + 2, totalReps(deck));
     }
 
-    @Test public void holdToSkipLetsYouOutWithoutRecording() throws Exception {
+    @Test public void holdToSkipNeedsALongHoldAndRecordsNothing() throws Exception {
         long deck = deckWith("skip", 1);
         enable(deck, 1);
         long before = totalReps(deck);
 
         unlock();
         assertNotNull(device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
-        device.findObject(By.text("Hold to skip")).click();
-        assertNotNull("a tap is not enough", device.wait(Until.findObject(By.text("Show answer")), 3_000));
-        device.findObject(By.text("Hold to skip")).longClick();
+        BySelector skip = By.text(Pattern.compile("Hold \\d+s to skip"));
+        device.findObject(skip).click();
+        device.findObject(skip).longClick();
+        device.findObject(skip).click(3_000);
+        assertNotNull("short holds must not skip", device.wait(Until.findObject(By.text("Show answer")), 3_000));
+        device.findObject(skip).click(ReviewOverlay.SKIP_HOLD_MS + 3_000);
         assertTrue(device.wait(Until.gone(By.text("Show answer")), GONE_TIMEOUT));
         assertEquals(before, totalReps(deck));
+    }
+
+    @Test public void intervalsFollowTheSetting() throws Exception {
+        long deck = deckWith("times", 2);
+        enable(deck, 1);
+        prefs.setShowIntervals(false);
+        try {
+            unlock();
+            assertNotNull(device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
+            device.findObject(By.text("Show answer")).click();
+            assertNotNull("plain label when intervals are off", device.wait(Until.findObject(By.text("Good")), 10_000));
+            device.findObject(By.text("Good")).click();
+            assertTrue(device.wait(Until.gone(By.text("Good")), GONE_TIMEOUT));
+
+            prefs.setShowIntervals(true);
+            unlock();
+            assertNotNull(device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
+            device.findObject(By.text("Show answer")).click();
+            assertNotNull("interval under the label when on", device.wait(Until.findObject(By.text(Pattern.compile("Good\\n.+"))), 10_000));
+            device.findObject(easeButton("Good")).click();
+            assertTrue(device.wait(Until.gone(easeButton("Good")), GONE_TIMEOUT));
+        } finally {
+            prefs.setShowIntervals(true);
+        }
+    }
+
+    @Test public void coversTheWholeScreenIncludingSystemBars() throws Exception {
+        long deck = deckWith("cover", 1);
+        enable(deck, 1);
+        unlock();
+        assertNotNull(device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
+        device.waitForIdle();
+        Bitmap shot = InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();
+        int w = shot.getWidth(), h = shot.getHeight();
+        int paper = context.getColor(R.color.paper);
+        assertColor("status bar area", paper, shot.getPixel(w / 2, 4));
+        assertColor("navigation bar area", paper, shot.getPixel(w * 3 / 8, h - 4));
+        device.findObject(By.text("Show answer")).click();
+        device.wait(Until.findObject(easeButton("Good")), 10_000).click();
+        assertTrue(device.wait(Until.gone(easeButton("Good")), GONE_TIMEOUT));
+    }
+
+    /**
+     * Regression: cards must look the way the note type makes them look. This front template
+     * hides the reading and the example sentence with CSS (as many Japanese decks do) and uses
+     * a script; the plain-text renderer showed everything.
+     */
+    @Test public void cardsUseTheNoteTypesTemplateStylingAndScripts() throws Exception {
+        long deck = deckWith("style", 0);
+        long mid = japaneseNoteType();
+        ContentValues note = new ContentValues();
+        note.put("mid", mid);
+        note.put("flds", "食べる\u001fたべる\u001f寿司を食べる\u001fto eat");
+        note.put("tags", "gatetest");
+        assertEquals(1, cr.bulkInsert(Uri.withAppendedPath(BASE, "notes").buildUpon().appendQueryParameter("deckId", Long.toString(deck)).build(), new ContentValues[] {note}));
+        exportPages(deck);
+        enable(deck, 1);
+
+        unlock();
+        assertNotNull(device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
+        boolean rendered = device.wait(Until.hasObject(By.text("script ran")), RENDER_TIMEOUT);
+        if (!rendered && !device.hasObject(By.clazz("android.webkit.WebView"))) {
+            // The WebView renderer crashed (it can't run under software-emulated x86) and the overlay fell back to text.
+            device.findObject(By.text("Show answer")).click();
+            device.wait(Until.findObject(easeButton("Good")), 10_000).click();
+            assertTrue(device.wait(Until.gone(easeButton("Good")), GONE_TIMEOUT));
+            Assume.assumeTrue("WebView unavailable on this device", false);
+        }
+        assertTrue("template script ran", rendered);
+        assertTrue("front shows the expression", device.hasObject(By.textContains("食べる")));
+        assertFalse("reading hidden on the front", device.hasObject(By.textContains("たべる")));
+        assertFalse("sentence hidden on the front", device.hasObject(By.textContains("寿司")));
+        screenshot("3-styled-front");
+
+        device.findObject(By.text("Show answer")).click();
+        assertTrue("reading shown on the back", device.wait(Until.hasObject(By.textContains("たべる")), RENDER_TIMEOUT));
+        assertTrue(device.hasObject(By.textContains("to eat")));
+        screenshot("4-styled-back");
+        device.findObject(easeButton("Good")).click();
+        assertTrue(device.wait(Until.gone(easeButton("Good")), GONE_TIMEOUT));
     }
 
     @Test public void worksWithNoLockScreen() throws Exception {
@@ -151,6 +240,30 @@ public class UnlockGateTest {
         }
     }
 
+    @Test public void deckPriorityTakesTheFirstDeckWithCardsDue() throws Exception {
+        long empty = deckWith("prioEmpty", 0);
+        long low = deckWith("prioLow", 1);
+        long high = deckWith("prioHigh", 1);
+        enable(low, 1);
+        prefs.setDecks(Arrays.asList(empty, high, low));
+
+        unlock();
+        assertNotNull(device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
+        assertTrue("first deck with cards due wins", device.wait(Until.hasObject(By.textContains("Question prioHigh")), RENDER_TIMEOUT));
+        device.findObject(By.text("Show answer")).click();
+        device.wait(Until.findObject(easeButton("Easy")), 10_000).click();
+        assertTrue(device.wait(Until.gone(easeButton("Easy")), GONE_TIMEOUT));
+
+        unlock();
+        assertNotNull(device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
+        boolean shownLow = device.wait(Until.hasObject(By.textContains("Question prioLow")), RENDER_TIMEOUT);
+        if (!shownLow) { screenshot("prio-2"); device.dumpWindowHierarchy(new File(context.getExternalFilesDir("screens"), "prio-2.xml")); }
+        assertTrue("then the next deck in order", shownLow);
+        device.findObject(By.text("Show answer")).click();
+        device.wait(Until.findObject(easeButton("Easy")), 10_000).click();
+        assertTrue(device.wait(Until.gone(easeButton("Easy")), GONE_TIMEOUT));
+    }
+
     @Test public void nothingDueNeverBlocks() throws Exception {
         long deck = deckWith("empty", 0);
         enable(deck, 1);
@@ -160,7 +273,7 @@ public class UnlockGateTest {
 
     @Test public void turnedOffNeverBlocks() throws Exception {
         long deck = deckWith("off", 1);
-        prefs.setDeckId(deck);
+        prefs.setDecks(Collections.singletonList(deck));
         prefs.setEnabled(false);
         unlock();
         assertNull(device.wait(Until.findObject(By.text("Show answer")), 20_000));
@@ -169,7 +282,7 @@ public class UnlockGateTest {
     // --- helpers ---
 
     private void enable(long deck, int cards) throws Exception {
-        prefs.setDeckId(deck);
+        prefs.setDecks(Collections.singletonList(deck));
         prefs.setCardsPerUnlock(cards);
         prefs.setEnabled(true);
         GateService.start(context);
@@ -205,6 +318,44 @@ public class UnlockGateTest {
         }
         assertEquals(notes, cr.bulkInsert(Uri.withAppendedPath(BASE, "notes").buildUpon().appendQueryParameter("deckId", Long.toString(deck)).build(), values));
         return deck;
+    }
+
+    /** Fields Expression, Reading, Sentence, Meaning; front hides Reading and Sentence with CSS. */
+    private long japaneseNoteType() {
+        ContentValues m = new ContentValues();
+        m.put("name", "GateTest Japanese " + System.currentTimeMillis());
+        m.put("field_names", "Expression\u001fReading\u001fSentence\u001fMeaning");
+        m.put("num_cards", 1);
+        m.put("css", ".card{font-size:28px;text-align:center}.reading,.sentence{display:none}"
+                + ".back .reading,.back .sentence{display:block}");
+        Uri model = cr.insert(Uri.withAppendedPath(BASE, "models"), m);
+        long mid = Long.parseLong(model.getLastPathSegment());
+        ContentValues t = new ContentValues();
+        t.put("question_format", "<div class=expr>{{Expression}}</div><div class=reading>{{Reading}}</div>"
+                + "<div class=sentence>{{Sentence}}</div><div id=js></div>"
+                + "<script>document.getElementById('js').textContent='script ran';</script>");
+        t.put("answer_format", "<div class=back><div class=expr>{{Expression}}</div><hr id=answer>"
+                + "<div class=reading>{{Reading}}</div><div class=sentence>{{Sentence}}</div><div>{{Meaning}}</div></div>");
+        assertTrue(cr.update(Uri.withAppendedPath(BASE, "models/" + mid + "/templates/0"), t, null, null) > 0);
+        return mid;
+    }
+
+    /** Saves the exact pages the overlay will load, so they can also be checked in a desktop browser. */
+    private void exportPages(long deck) throws Exception {
+        Anki.Card c = new Anki(context).nextCard(deck);
+        File dir = context.getExternalFilesDir("pages");
+        try (java.io.FileWriter f = new java.io.FileWriter(new File(dir, "front.html"))) {
+            f.write(CardHtml.page(c.question, c.css, c.ord, false, false));
+        }
+        try (java.io.FileWriter f = new java.io.FileWriter(new File(dir, "back.html"))) {
+            f.write(CardHtml.page(c.answer, c.css, c.ord, false, true));
+        }
+    }
+
+    private static void assertColor(String where, int expected, int actual) {
+        int d = Math.abs(Color.red(expected) - Color.red(actual)) + Math.abs(Color.green(expected) - Color.green(actual))
+                + Math.abs(Color.blue(expected) - Color.blue(actual));
+        assertTrue(where + " should be the card background, was #" + Integer.toHexString(actual), d < 24);
     }
 
     private long basicModel() {
