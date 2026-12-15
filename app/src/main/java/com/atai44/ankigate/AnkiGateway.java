@@ -1,6 +1,5 @@
 package com.atai44.ankigate;
 
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
@@ -33,7 +32,8 @@ public final class AnkiGateway {
  }
  public boolean reviewCompletedSince(long baseline,long deckId){ return ReviewGate.completed(baseline,totalReps(deckId)); }
  public void openReviewer(long deckId){
-  Intent i=new Intent().setComponent(new ComponentName(PACKAGE,"com.ichi2.anki.IntentHandler"));
+  Intent i=context.getPackageManager().getLaunchIntentForPackage(PACKAGE);
+  if(i==null) throw new IllegalStateException("AnkiDroid launcher unavailable");
   i.putExtra("EXTRA_DECK_ID",deckId); context.startActivity(i);
  }
 }
