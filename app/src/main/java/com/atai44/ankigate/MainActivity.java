@@ -1,9 +1,7 @@
 package com.atai44.ankigate;
 
 import android.content.Context;
-import android.content.BroadcastReceiver;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.os.Bundle;
 import android.app.role.RoleManager;
 import android.content.pm.PackageManager;
@@ -11,15 +9,12 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.content.ContextCompat;
 
 public class MainActivity extends AppCompatActivity {
     private GateStore store; private LinearLayout root; private TextView status; private AnkiGateway anki;
-    private final BroadcastReceiver screenOff = new BroadcastReceiver() { @Override public void onReceive(Context c, Intent i) { store.requireReview(); } };
     private static final int ANKI_PERMISSION = 41, HOME_ROLE = 42;
     private int pad() { return (int)(20 * getResources().getDisplayMetrics().density); }
-    @Override public void onCreate(Bundle b) { super.onCreate(b); store = new GateStore(this); anki = new AnkiGateway(this); ContextCompat.registerReceiver(this,screenOff,new IntentFilter(Intent.ACTION_SCREEN_OFF),ContextCompat.RECEIVER_NOT_EXPORTED); draw(); }
-    @Override public void onDestroy() { unregisterReceiver(screenOff); super.onDestroy(); }
+    @Override public void onCreate(Bundle b) { super.onCreate(b); store = new GateStore(this); anki = new AnkiGateway(this); draw(); }
     @Override public void onResume() { super.onResume(); if (root != null) { long baseline=store.baselineReps(); long deck=store.deckId(); if (store.awaitingReview() && deck!=0 && baseline!=Long.MAX_VALUE) { try { if (anki.reviewCompletedSince(baseline,deck)) store.completeReview(); } catch (SecurityException ignored) { /* setup screen remains usable until permission is granted */ } } updateStatus(); } }
     private TextView text(String s, float size) { TextView v=new TextView(this); v.setText(s); v.setTextSize(size); v.setTextColor(getColor(R.color.ink)); v.setPadding(0,pad()/3,0,pad()/3); return v; }
     private Button button(String s) { Button b=new Button(this); b.setText(s); b.setAllCaps(false); return b; }

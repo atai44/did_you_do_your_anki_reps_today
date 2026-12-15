@@ -5,6 +5,5 @@
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.HOME"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
   </activity>
-  <receiver android:name=".ScreenReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.SCREEN_OFF"/></intent-filter></receiver>
  </application>
 </manifest>
