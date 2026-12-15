@@ -10,6 +10,14 @@ public final class GateStore {
  private final SharedPreferences p;
  GateStore(Context context) { p=context.getSharedPreferences("gate",Context.MODE_PRIVATE); }
  boolean setupComplete(){ return p.getBoolean("setup_complete",false); }
+ boolean handoffVerified(){ return p.getBoolean("handoff_verified",false); }
+ void verifyHandoff(){ p.edit().putBoolean("handoff_verified",true).apply(); }
+ boolean testingHandoff(){ return p.getBoolean("testing_handoff",false); }
+ void beginHandoffTest(long reps){ p.edit().putBoolean("testing_handoff",true).putBoolean("awaiting",true).putLong("baseline",reps).apply(); }
+ void finishHandoffTest(){ p.edit().putBoolean("testing_handoff",false).putBoolean("handoff_verified",true).apply(); }
+ boolean gateEnabled(){ return p.getBoolean("gate_enabled",false); }
+ void enableGate(){ p.edit().putBoolean("gate_enabled",true).apply(); }
+ void disableGate(){ p.edit().putBoolean("gate_enabled",false).apply(); }
  void finishSetup(){ p.edit().putBoolean("setup_complete",true).apply(); }
  void restartSetup(){ p.edit().putBoolean("setup_complete",false).apply(); }
  boolean awaitingReview(){ return p.getBoolean("awaiting",true); }

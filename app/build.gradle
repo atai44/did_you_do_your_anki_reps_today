@@ -1,7 +1,7 @@
 plugins { id 'com.android.application' }
 
 android { namespace 'com.atai44.ankigate'; compileSdk 35
-    defaultConfig { applicationId 'com.atai44.ankigate'; minSdk 26; targetSdk 35; versionCode 7; versionName '0.2.2' }
+    defaultConfig { applicationId 'com.atai44.ankigate'; minSdk 26; targetSdk 35; versionCode 8; versionName '0.3.0' }
     testOptions { unitTests.returnDefaultValues = true }
 }
 
