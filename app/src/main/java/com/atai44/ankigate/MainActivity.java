@@ -20,7 +20,7 @@ public class MainActivity extends AppCompatActivity {
     private int pad() { return (int)(20 * getResources().getDisplayMetrics().density); }
     @Override public void onCreate(Bundle b) { super.onCreate(b); store = new GateStore(this); anki = new AnkiGateway(this); ContextCompat.registerReceiver(this,screenOff,new IntentFilter(Intent.ACTION_SCREEN_OFF),ContextCompat.RECEIVER_NOT_EXPORTED); draw(); }
     @Override public void onDestroy() { unregisterReceiver(screenOff); super.onDestroy(); }
-    @Override public void onResume() { super.onResume(); if (root != null) { if (store.awaitingReview() && anki.reviewCompletedSince(store.baselineReps(),store.deckId())) store.completeReview(); updateStatus(); } }
+    @Override public void onResume() { super.onResume(); if (root != null) { long baseline=store.baselineReps(); long deck=store.deckId(); if (store.awaitingReview() && deck!=0 && baseline!=Long.MAX_VALUE) { try { if (anki.reviewCompletedSince(baseline,deck)) store.completeReview(); } catch (SecurityException ignored) { /* setup screen remains usable until permission is granted */ } } updateStatus(); } }
     private TextView text(String s, float size) { TextView v=new TextView(this); v.setText(s); v.setTextSize(size); v.setTextColor(getColor(R.color.ink)); v.setPadding(0,pad()/3,0,pad()/3); return v; }
     private Button button(String s) { Button b=new Button(this); b.setText(s); b.setAllCaps(false); return b; }
     private void draw() {
