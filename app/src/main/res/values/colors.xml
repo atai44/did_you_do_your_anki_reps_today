@@ -1,1 +1,5 @@
-<resources><color name="paper">#FAFAFA</color><color name="ink">#202124</color><color name="rule">#DADCE0</color><color name="accent">#3C4043</color></resources>
+<resources>
+    <color name="paper">#FAFAFA</color>
+    <color name="ink">#202124</color>
+    <color name="muted">#5F6368</color>
+</resources>

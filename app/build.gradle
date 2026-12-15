@@ -1,15 +1,26 @@
 plugins { id 'com.android.application' }
 
-android { namespace 'com.atai44.ankigate'; compileSdk 35
-    defaultConfig { applicationId 'com.atai44.ankigate'; minSdk 26; targetSdk 35; versionCode 8; versionName '0.3.0' }
-    testOptions { unitTests.returnDefaultValues = true }
+android {
+    namespace 'com.atai44.ankigate'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.atai44.ankigate'
+        minSdk 26
+        targetSdk 35
+        versionCode 9
+        versionName '0.4.0'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
 }
 
 dependencies {
-    implementation 'androidx.appcompat:appcompat:1.7.0'
     testImplementation 'junit:junit:4.13.2'
-}
-
-configurations.configureEach {
-    resolutionStrategy.force 'org.jetbrains.kotlin:kotlin-stdlib:1.8.22', 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22', 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test:rules:1.6.1'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0'
 }
