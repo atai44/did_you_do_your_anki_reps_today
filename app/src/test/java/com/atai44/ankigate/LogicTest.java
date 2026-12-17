@@ -89,4 +89,11 @@ public class LogicTest {
         assertTrue(Anki.refreshesAfterOutsideAnswers("3.0"));
         assertTrue(Anki.refreshesAfterOutsideAnswers(""));
     }
+
+    @Test public void intervalsCanBeFractionsOfAMinute() {
+        assertEquals("1 card every 0.5 min", new Prefs.Target(false, "a", "A", 0.5, 1).modeLabel());
+        assertEquals("3 cards every 15 min", new Prefs.Target(false, "a", "A", 15, 3).modeLabel());
+        assertEquals("2 cards every tap", new Prefs.Target(false, "a", "A", Prefs.Target.EVERY_TAP, 2).modeLabel());
+        assertEquals("until reviews are done", new Prefs.Target(false, "a", "A", Prefs.Target.UNTIL_DONE, 2).modeLabel());
+    }
 }

@@ -159,7 +159,7 @@ public class WatchService extends AccessibilityService {
             review(t, 0);
         } else if (t.mode > 0) {
             Long last = lastReview.get(key(t));
-            long due = last == null ? now : last + t.mode * 60_000L;
+            long due = last == null ? now : last + Math.round(t.mode * 60_000);
             if (now >= due) review(t, t.cards);
             else main.postDelayed(check, due - now);
         }

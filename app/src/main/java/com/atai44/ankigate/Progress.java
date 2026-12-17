@@ -24,7 +24,7 @@ import java.util.concurrent.Executors;
 /** Today's reviews, deck by deck: what's left, what's done, and how that is shown in the notification and the widget. */
 final class Progress {
     /** One colour per deck, in the order the decks are listed. No reds: the widget's background turns red. */
-    static final int[] COLORS = {0xFF1E88E5, 0xFFF9A825, 0xFF8E24AA, 0xFF00897B, 0xFF3949AB, 0xFF6D4C41};
+    static final int[] COLORS = {0xFF1E88E5, 0xFFF9A825, 0xFF8E24AA, 0xFF00897B, 0xFF3949AB, 0xFF6D4C41, 0xFF43A047, 0xFF00ACC1, 0xFF757575, 0xFF212121};
     /** Being this far behind (as a share of the day's reviews) makes the widget fully red. */
     private static final double FULLY_BEHIND = 0.5;
     private static final int ON_PACE = 0xFFFFFFFF, ON_PACE_DARK = 0xFF3C4043, BEHIND = 0xFFE53935, BEHIND_DARK = 0xFFC62828;
@@ -36,6 +36,12 @@ final class Progress {
     final List<Integer> remaining = new ArrayList<>();
     /** Per deck; -1 where AnkiDroid can't say. */
     final List<Integer> done = new ArrayList<>();
+    /** Per deck: the colour chosen for it, or 0 to use the one for its place in the list. */
+    final List<Integer> colors = new ArrayList<>();
+
+    int color(int i) {
+        return i < colors.size() && colors.get(i) != 0 ? colors.get(i) : COLORS[i % COLORS.length];
+    }
     double secondsPerCard = 10;
     long finishedAt;
 
@@ -54,7 +60,9 @@ final class Progress {
         if (!anki.installed() || !anki.hasPermission()) return null;
         try {
             Progress p = new Progress();
-            List<Long> order = new Prefs(context).decks();
+            Prefs prefs = new Prefs(context);
+            List<Long> order = prefs.decks();
+            boolean excludeNew = prefs.excludeNew();
             List<Anki.Deck> decks = new ArrayList<>();
             if (order.isEmpty()) {
                 decks.add(anki.selected());
@@ -64,7 +72,8 @@ final class Progress {
             }
             for (Anki.Deck d : decks) {
                 p.names.add(d.name.substring(d.name.lastIndexOf("::") + 1).replace(":", ""));
-                p.remaining.add(d.due);
+                p.remaining.add(d.due(excludeNew));
+                p.colors.add(prefs.deckColor(d.id));
                 p.done.add(anki.doneToday(d));
             }
             Stats stats = new Stats(context);
@@ -124,7 +133,7 @@ final class Progress {
             if (out.length() > 0) out.append("   ");
             int at = out.length();
             out.append("●");
-            out.setSpan(new ForegroundColorSpan(COLORS[i % COLORS.length]), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            out.setSpan(new ForegroundColorSpan(color(i)), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             out.append(' ').append(names.get(i));
         }
         return out;
@@ -155,7 +164,7 @@ final class Progress {
         float[] seg = segments();
         float x = 0;
         for (int i = 0; i < seg.length; i++) {
-            paint.setColor(COLORS[i % COLORS.length]);
+            paint.setColor(color(i));
             float w = seg[i] * width;
             c.drawRect(x, 0, x + w, height, paint);
             x += w;

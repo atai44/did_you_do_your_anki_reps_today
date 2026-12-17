@@ -21,9 +21,13 @@ final class Anki {
     static final class Deck {
         final long id;
         final String name;
-        /** Cards AnkiDroid would still show today: learning + review + new. */
-        final int due;
-        Deck(long id, String name, int due) { this.id = id; this.name = name; this.due = due; }
+        /** Learning and review cards AnkiDroid would still show today. */
+        final int seen;
+        /** New cards AnkiDroid would still introduce today. */
+        final int fresh;
+        Deck(long id, String name, int seen, int fresh) { this.id = id; this.name = name; this.seen = seen; this.fresh = fresh; }
+        /** Cards still to do today, with or without new ones. */
+        int due(boolean excludeNew) { return excludeNew ? seen : seen + fresh; }
         @Override public String toString() { return name; }
     }
 
@@ -39,13 +43,24 @@ final class Anki {
         final String deckName;
         /** Review count when fetched; an answer that was really recorded raises it. */
         final long reps;
+        /** False for a card taken from further down AnkiDroid's queue (when new cards ahead of it are being skipped). */
+        final boolean onTop;
         Card(long noteId, int ord, int buttons, String[] nextTimes, String question, String answer, String css,
                 long deckId, String deckName, long reps) {
+            this(noteId, ord, buttons, nextTimes, question, answer, css, deckId, deckName, reps, true);
+        }
+        Card(long noteId, int ord, int buttons, String[] nextTimes, String question, String answer, String css,
+                long deckId, String deckName, long reps, boolean onTop) {
+            this.onTop = onTop;
             this.noteId = noteId; this.ord = ord; this.buttons = buttons; this.nextTimes = nextTimes;
             this.question = question; this.answer = answer; this.css = css;
             this.deckId = deckId; this.deckName = deckName; this.reps = reps;
         }
     }
+
+    /** How far down AnkiDroid's queue to look for a card that isn't new. */
+    private static final int LOOK_AHEAD = 50;
+    private static final int QUEUE_NEW = 0;
 
     private final Context context;
     private final ContentResolver resolver;
@@ -72,7 +87,7 @@ final class Anki {
         ArrayList<Deck> decks = new ArrayList<>();
         try (Cursor c = resolver.query(DECKS, new String[] {"deck_id", "deck_name", "deck_count"}, null, null, null)) {
             if (c == null) throw new IllegalStateException("AnkiDroid did not answer");
-            while (c.moveToNext()) decks.add(new Deck(c.getLong(0), c.getString(1), sum(c.getString(2))));
+            while (c.moveToNext()) decks.add(deck(c));
         }
         decks.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
         return decks;
@@ -81,50 +96,71 @@ final class Anki {
     /** The next due card from the first deck in priority order that has one, or null. Empty list = AnkiDroid's current deck. */
     Card nextCard(List<Long> priority) {
         List<Deck> decks = decks();
-        if (priority.isEmpty()) return nextCard(0, decks);
+        boolean excludeNew = new Prefs(context).excludeNew();
+        if (priority.isEmpty()) return nextCard(0, decks, excludeNew);
         for (long id : priority) {
             Deck d = find(decks, id);
             // Asking for a deck's cards makes AnkiDroid switch decks for a moment, so skip decks with nothing due.
-            if (d == null || d.due == 0) continue;
-            Card c = nextCard(id, decks);
+            if (d == null || d.due(excludeNew) == 0) continue;
+            Card c = nextCard(id, decks, excludeNew);
             if (c != null) return c;
         }
         return null;
     }
 
-    Card nextCard(long deckId) { return nextCard(deckId, decks()); }
+    Card nextCard(long deckId) { return nextCard(deckId, decks(), new Prefs(context).excludeNew()); }
 
-    /** The next card AnkiDroid would show for this deck, or null if nothing is due. deckId 0 = AnkiDroid's current deck. */
-    private Card nextCard(long deckId, List<Deck> decks) {
-        long[] top = top(deckId);
-        if (top == null) return null;
-        long noteId = top[0];
-        int ord = (int) top[1];
-        String question, answer;
-        long cardDeck, reps;
-        try (Cursor c = resolver.query(cardUri(noteId, ord), new String[] {"question", "answer", "deck_id", "reps"}, null, null, null)) {
-            if (c == null || !c.moveToFirst()) throw new IllegalStateException("Card not found");
-            question = c.getString(0);
-            answer = c.getString(1);
-            cardDeck = c.getLong(2);
-            reps = c.getLong(3);
+    /**
+     * The next card AnkiDroid would show for this deck, or null if nothing is due. deckId 0 = AnkiDroid's current deck.
+     * With excludeNew, the first card in AnkiDroid's queue that isn't new.
+     */
+    private Card nextCard(long deckId, List<Deck> decks, boolean excludeNew) {
+        List<Object[]> queue = queue(deckId, excludeNew ? LOOK_AHEAD : 1);
+        for (int i = 0; i < queue.size(); i++) {
+            long noteId = (Long) queue.get(i)[0];
+            int ord = (Integer) queue.get(i)[1];
+            String question, answer;
+            long cardDeck, reps;
+            try (Cursor c = resolver.query(cardUri(noteId, ord), new String[] {"question", "answer", "deck_id", "reps", "queue"}, null, null, null)) {
+                if (c == null || !c.moveToFirst()) throw new IllegalStateException("Card not found");
+                if (excludeNew && c.getInt(4) == QUEUE_NEW) continue;
+                question = c.getString(0);
+                answer = c.getString(1);
+                cardDeck = c.getLong(2);
+                reps = c.getLong(3);
+            }
+            Deck d = find(decks, cardDeck);
+            return new Card(noteId, ord, (Integer) queue.get(i)[2], (String[]) queue.get(i)[3], question, answer, css(noteId),
+                    cardDeck, d == null ? "" : d.name, reps, i == 0);
         }
-        Deck d = find(decks, cardDeck);
-        return new Card(noteId, ord, (int) top[2], lastTimes, question, answer, css(noteId), cardDeck, d == null ? "" : d.name, reps);
+        return null;
     }
 
-    private String[] lastTimes = new String[0];
-
-    /** {noteId, ord, buttons} of the card on top of the deck's queue, or null. Leaves that queue loaded in AnkiDroid. */
-    private long[] top(long deckId) {
+    /** The first cards of the deck's queue, each {noteId, ord, buttons, next review times}. Leaves that queue loaded in AnkiDroid. */
+    private List<Object[]> queue(long deckId, int limit) {
         boolean current = deckId == 0 || deckId == selectedDeck();
-        String selection = current ? "limit=1" : "limit=1,deckID=" + deckId;
+        String selection = "limit=" + limit + (current ? "" : ",deckID=" + deckId);
+        ArrayList<Object[]> out = new ArrayList<>();
         try (Cursor c = resolver.query(SCHEDULE, new String[] {"note_id", "ord", "button_count", "next_review_times"}, selection, null, null)) {
             if (c == null) throw new IllegalStateException("AnkiDroid did not answer");
-            if (!c.moveToFirst()) return null;
-            int buttons = c.getInt(2);
-            lastTimes = parseTimes(c.getString(3), buttons);
-            return new long[] {c.getLong(0), c.getInt(1), buttons};
+            while (c.moveToNext()) {
+                int buttons = c.getInt(2);
+                out.add(new Object[] {c.getLong(0), c.getInt(1), buttons, parseTimes(c.getString(3), buttons)});
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Makes AnkiDroid drop the queue it has loaded, by having it look at another deck for a
+     * moment. With no queue loaded it accepts an answer for any card, not just the top one.
+     */
+    private void unloadQueue() {
+        long selected = selectedDeck();
+        for (Deck d : decks()) {
+            if (d.id == selected) continue;
+            try (Cursor c = resolver.query(SCHEDULE, new String[] {"note_id"}, "limit=1,deckID=" + d.id, null, null)) { /* the query is the point */ }
+            return;
         }
     }
 
@@ -186,7 +222,8 @@ final class Anki {
         v.put("answer_ease", ease);
         v.put("time_taken", millis);
         for (int attempt = 0; attempt < 3; attempt++) {
-            top(card.deckId);
+            if (card.onTop) queue(card.deckId, 1);
+            else unloadQueue();
             if (resolver.update(SCHEDULE, v, null, null) != 1) throw new IllegalStateException("AnkiDroid did not record the answer");
             if (reps(card) > card.reps) return;
         }
@@ -197,8 +234,18 @@ final class Anki {
     Deck selected() {
         try (Cursor c = resolver.query(Uri.withAppendedPath(BASE, "selected_deck"), new String[] {"deck_id", "deck_name", "deck_count"}, null, null, null)) {
             if (c == null || !c.moveToFirst()) throw new IllegalStateException("AnkiDroid did not answer");
-            return new Deck(c.getLong(0), c.getString(1), sum(c.getString(2)));
+            return deck(c);
         }
+    }
+
+    /** From a row of deck_id, deck_name, deck_count; the counts are [learning, review, new]. */
+    private static Deck deck(Cursor c) {
+        int[] counts = new int[3];
+        try {
+            JSONArray a = new JSONArray(c.getString(2));
+            for (int i = 0; i < 3; i++) counts[i] = a.optInt(i, 0);
+        } catch (Exception ignored) { }
+        return new Deck(c.getLong(0), c.getString(1), counts[0] + counts[1], counts[2]);
     }
 
     /** Cards of this deck (and its subdecks) reviewed so far this Anki day, or -1 if AnkiDroid can't say. */
@@ -229,17 +276,6 @@ final class Anki {
             return major > 2 || (major == 2 && minor >= 25);
         } catch (RuntimeException e) {
             return true;   // unknown version: don't nag
-        }
-    }
-
-    private static int sum(String countsJson) {
-        try {
-            JSONArray a = new JSONArray(countsJson);
-            int total = 0;
-            for (int i = 0; i < a.length(); i++) total += a.optInt(i, 0);
-            return total;
-        } catch (Exception e) {
-            return 0;
         }
     }
 

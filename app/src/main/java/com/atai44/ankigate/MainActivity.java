@@ -52,8 +52,11 @@ public class MainActivity extends Activity {
         draw();
     }
 
+    private ScrollView scroll;
+
     private void draw() {
-        ScrollView scroll = new ScrollView(this);
+        int scrolled = scroll == null ? 0 : scroll.getScrollY();   // redrawing shouldn't jump back to the top
+        scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
         scroll.setBackgroundColor(getColor(R.color.paper));
         root = new LinearLayout(this);
@@ -62,6 +65,7 @@ public class MainActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
         scroll.addView(root);
         setContentView(scroll);
+        scroll.post(() -> scroll.scrollTo(0, scrolled));
 
         text("Anki Jail", 26);
 
@@ -96,28 +100,16 @@ public class MainActivity extends Activity {
 
         label("Decks");
         deckPriority(decks);
-        label("Cards per unlock");
-        picker(null, CARD_COUNTS, prefs.cardsPerUnlock(), prefs::setCardsPerUnlock);
-        Switch times = new Switch(this);
-        times.setText("Show intervals");
-        times.setTextSize(16);
-        times.setTextColor(getColor(R.color.ink));
-        times.setPadding(0, pad / 2, 0, pad / 2);
-        times.setChecked(prefs.showIntervals());
-        times.setOnCheckedChangeListener((b, on) -> prefs.setShowIntervals(on));
-        root.addView(times);
+        picker("Cards per unlock", null, CARD_COUNTS, prefs.cardsPerUnlock(), prefs::setCardsPerUnlock);
+        picker("Reminders", REMIND_LABELS, REMIND_MINUTES, prefs.remindMinutes(), n -> { prefs.setRemindMinutes(n); Reminder.schedule(this); });
+        if (prefs.remindMinutes() > 0) picker("Cards per reminder", null, CARD_COUNTS, prefs.remindCards(), prefs::setRemindCards);
 
-        label("Reminders");
-        picker(REMIND_LABELS, REMIND_MINUTES, prefs.remindMinutes(), n -> { prefs.setRemindMinutes(n); Reminder.schedule(this); });
-        if (prefs.remindMinutes() > 0) {
-            label("Cards per reminder");
-            picker(null, CARD_COUNTS, prefs.remindCards(), prefs::setRemindCards);
-        }
-
-        label("Apps and websites");
         targets();
 
-        media(pad);
+        label("Cards");
+        toggle("Show intervals", prefs.showIntervals(), prefs::setShowIntervals);
+        toggle("Exclude new cards", prefs.excludeNew(), on -> { prefs.setExcludeNew(on); Progress.refresh(this, null); });
+        media();
         if (!Anki.refreshesAfterOutsideAnswers(anki.version())) {
             action("Update AnkiDroid (" + anki.version() + " doesn't notice outside reviews)", () -> open(
                     new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + Anki.PACKAGE)),
@@ -184,15 +176,9 @@ public class MainActivity extends Activity {
     }
 
     /** Pictures and audio come straight from AnkiDroid's media folder, which only some AnkiDroid installs let other apps read. */
-    private void media(int pad) {
-        Switch media = new Switch(this);
-        media.setText("Pictures and audio");
-        media.setTextSize(16);
-        media.setTextColor(getColor(R.color.ink));
-        media.setPadding(0, pad / 2, 0, pad / 2);
+    private void media() {
         boolean on = prefs.media() && Media.hasAccess();
-        media.setChecked(on);
-        media.setOnCheckedChangeListener((b, checked) -> {
+        toggle("Pictures and audio", on, checked -> {
             prefs.setMedia(checked);
             if (checked && !Media.hasAccess()) {
                 open(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())),
@@ -201,13 +187,23 @@ public class MainActivity extends Activity {
                 draw();
             }
         });
-        root.addView(media);
         if (on && !Media.available()) {
             text("Anki Jail can't find AnkiDroid's media folder (" + Media.dir() + "). AnkiDroid from the Play Store keeps its "
                     + "media in a private folder no other app can read, so cards show without pictures or sound. The \"full\" "
                     + "AnkiDroid from its GitHub releases page keeps it in the shared folder above; check AnkiDroid > Settings > "
                     + "Advanced > AnkiDroid directory.", 14).setTextColor(getColor(R.color.muted));
         }
+    }
+
+    private void toggle(String label, boolean on, java.util.function.Consumer<Boolean> save) {
+        Switch s = new Switch(this);
+        s.setText(label);
+        s.setTextSize(16);
+        s.setTextColor(getColor(R.color.ink));
+        s.setPadding(0, dp(8), 0, dp(8));
+        s.setChecked(on);
+        s.setOnCheckedChangeListener((b, checked) -> save.accept(checked));
+        root.addView(s);
     }
 
     private void stats() {
@@ -230,6 +226,16 @@ public class MainActivity extends Activity {
     /** The apps and sites that cost reviews, each removable, then buttons to add more. */
     private void targets() {
         List<Prefs.Target> list = prefs.targets();
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("Apps and websites");
+        title.setTextSize(13);
+        title.setTextColor(getColor(R.color.muted));
+        head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        head.addView(small("+ App", "Add app", true, this::pickApp));
+        head.addView(small("+ Website", "Add website", true, this::pickSite));
+        root.addView(head);
         for (int i = 0; i < list.size(); i++) {
             int at = i;
             Prefs.Target t = list.get(i);
@@ -262,18 +268,6 @@ public class MainActivity extends Activity {
                     + "tap ⋮ at the top right and choose \"Allow restricted settings\".", 14)
                     .setTextColor(getColor(R.color.muted));
         }
-        LinearLayout row = new LinearLayout(this);
-        Button app = new Button(this);
-        app.setAllCaps(false);
-        app.setText("Add app");
-        app.setOnClickListener(v -> pickApp());
-        row.addView(app, new LinearLayout.LayoutParams(0, -2, 1));
-        Button site = new Button(this);
-        site.setAllCaps(false);
-        site.setText("Add website");
-        site.setOnClickListener(v -> pickSite());
-        row.addView(site, new LinearLayout.LayoutParams(0, -2, 1));
-        root.addView(row);
     }
 
     private void pickApp() {
@@ -327,8 +321,8 @@ public class MainActivity extends Activity {
                 new String[] {"Regular intervals", "Every tap", "Until reviews are done"}));
         mode.setSelection(t.mode == Prefs.Target.EVERY_TAP ? 1 : t.mode == Prefs.Target.UNTIL_DONE ? 2 : 0);
         form.addView(mode);
-        EditText minutes = number(form, "Minutes between reviews", t.mode > 0 ? t.mode : 15);
-        EditText cards = number(form, "Cards per review", t.cards);
+        EditText minutes = number(form, "Minutes between reviews", Prefs.Target.minutes(t.mode > 0 ? t.mode : 15), true);
+        EditText cards = number(form, "Cards per review", Integer.toString(t.cards), false);
         mode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
                 // Greyed out where it doesn't apply: only the timed mode has minutes, and "until done" takes every card.
@@ -340,7 +334,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(t.label).setView(form)
                 .setPositiveButton("Save", (d, w) -> {
                     int pos = mode.getSelectedItemPosition();
-                    int m = pos == 1 ? Prefs.Target.EVERY_TAP : pos == 2 ? Prefs.Target.UNTIL_DONE : Math.max(1, parse(minutes, 15));
+                    double m = pos == 1 ? Prefs.Target.EVERY_TAP : pos == 2 ? Prefs.Target.UNTIL_DONE : minutes(minutes);
                     List<Prefs.Target> list = prefs.targets();
                     Prefs.Target saved = new Prefs.Target(t.site, t.id, t.label, m, parse(cards, 1));
                     boolean replaced = false;
@@ -355,16 +349,16 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    private EditText number(LinearLayout form, String label, int value) {
+    private EditText number(LinearLayout form, String label, String value, boolean fractions) {
         TextView caption = new TextView(this);
         caption.setText(label);
         caption.setTextSize(13);
         caption.setPadding(0, dp(12), 0, 0);
         form.addView(caption);
         EditText input = new EditText(this);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER | (fractions ? InputType.TYPE_NUMBER_FLAG_DECIMAL : 0));
         input.setSingleLine(true);
-        input.setText(Integer.toString(value));
+        input.setText(value);
         input.setTag(caption);
         form.addView(input);
         return input;
@@ -384,6 +378,16 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Minutes typed for a rule: fractions allowed (0.5 = thirty seconds), at least six seconds. */
+    private static double minutes(EditText input) {
+        try {
+            double m = Double.parseDouble(input.getText().toString().trim().replace(',', '.'));
+            return Double.isNaN(m) ? 15 : Math.min(1440, Math.max(0.1, m));
+        } catch (NumberFormatException e) {
+            return 15;
+        }
+    }
+
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density);
     }
@@ -396,8 +400,16 @@ public class MainActivity extends Activity {
             int at = i;
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
+            long id = order.get(i);
+            int chosen = prefs.deckColor(id);
+            View swatch = dot(chosen != 0 ? chosen : Progress.COLORS[i % Progress.COLORS.length], 22);
+            swatch.setContentDescription("Colour");
+            swatch.setOnClickListener(v -> pickColor(id));   // its colour in the progress bar
+            LinearLayout.LayoutParams swatchLp = new LinearLayout.LayoutParams(dp(22), dp(22));
+            swatchLp.rightMargin = dp(12);
+            row.addView(swatch, swatchLp);
             TextView name = new TextView(this);
-            name.setText((i + 1) + ". " + deckName(all, order.get(i)));
+            name.setText(deckName(all, id));
             name.setTextSize(16);
             name.setTextColor(getColor(R.color.ink));
             row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
@@ -425,6 +437,43 @@ public class MainActivity extends Activity {
         root.addView(row);
     }
 
+    private View dot(int color, int sizeDp) {
+        View v = new View(this);
+        android.graphics.drawable.GradientDrawable circle = new android.graphics.drawable.GradientDrawable();
+        circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        circle.setColor(color);
+        v.setBackground(circle);
+        v.setMinimumWidth(dp(sizeDp));
+        v.setMinimumHeight(dp(sizeDp));
+        return v;
+    }
+
+    /** Choose the deck's colour in the progress bar. */
+    private void pickColor(long deckId) {
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        grid.setPadding(dp(24), dp(16), dp(24), 0);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Colour").setView(grid).setNegativeButton("Cancel", null).create();
+        LinearLayout line = null;
+        for (int i = 0; i < Progress.COLORS.length; i++) {
+            if (i % 5 == 0) {
+                line = new LinearLayout(this);
+                grid.addView(line);
+            }
+            int color = Progress.COLORS[i];
+            View d = dot(color, 40);
+            d.setOnClickListener(v -> {
+                prefs.setDeckColor(deckId, color);
+                dialog.dismiss();
+                draw();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(40), dp(40));
+            lp.setMargins(dp(6), dp(6), dp(6), dp(6));
+            line.addView(d, lp);
+        }
+        dialog.show();
+    }
+
     private void move(List<Long> order, int from, int to) {
         order.add(to, order.remove(from));
         prefs.setDecks(order);
@@ -447,8 +496,8 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    /** A drop-down of numbers (shown through {@code labels} if given) that saves the chosen one. */
-    private void picker(String[] labels, int[] values, int current, java.util.function.IntConsumer save) {
+    /** One row: a name and a drop-down of numbers (shown through {@code labels} if given) that saves the chosen one. */
+    private void picker(String name, String[] labels, int[] values, int current, java.util.function.IntConsumer save) {
         ArrayList<String> shown = new ArrayList<>();
         for (int i = 0; i < values.length; i++) shown.add(labels == null ? Integer.toString(values[i]) : labels[i]);
         Spinner s = new Spinner(this);
@@ -464,7 +513,15 @@ public class MainActivity extends Activity {
             }
             @Override public void onNothingSelected(AdapterView<?> p) { }
         });
-        root.addView(s);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText(name);
+        title.setTextSize(16);
+        title.setTextColor(getColor(R.color.ink));
+        row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(s, new LinearLayout.LayoutParams(-2, -2));
+        root.addView(row);
     }
 
     /** A permission was revoked: stop the listener so it can't fail silently. */

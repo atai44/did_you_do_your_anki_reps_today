@@ -143,7 +143,9 @@ public class GateService extends Service {
     }
 
     private Notification notification() {
-        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        // Tapping it starts a review, like tapping a reminder; settings are opened from the app's icon.
+        PendingIntent open = PendingIntent.getActivity(this, 3,
+                new Intent(this, ReviewActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
                 .setContentIntent(open)

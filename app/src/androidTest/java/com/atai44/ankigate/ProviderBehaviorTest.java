@@ -1,6 +1,9 @@
 package com.atai44.ankigate;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -114,6 +117,36 @@ public class ProviderBehaviorTest {
             fail("should have been refused");
         } catch (IllegalStateException expected) {
             assertEquals(0, reps(second));
+        }
+    }
+
+    /**
+     * With new cards excluded, the card shown is one from further down AnkiDroid's queue.
+     * AnkiDroid must still record its answer, whether or not the deck is the one it has selected.
+     */
+    @Test public void excludingNewCardsSkipsThemAndStillRecordsTheAnswer() {
+        Prefs prefs = new Prefs(context);
+        for (boolean selected : new boolean[] {true, false}) {
+            long a = deck("xa" + selected, 3), other = deck("xo" + selected, 1);
+            select(selected ? a : other);
+            prefs.setExcludeNew(true);
+            try {
+                assertNull("only new cards: nothing to show", anki.nextCard(Collections.singletonList(a)));
+                prefs.setExcludeNew(false);
+                Anki.Card first = anki.nextCard(Collections.singletonList(a));
+                anki.answer(first, 1, 3000);   // "Again": now a learning card, behind the two new ones
+                prefs.setExcludeNew(true);
+                Anki.Card card = anki.nextCard(Collections.singletonList(a));
+                assertNotNull("the learning card is offered", card);
+                assertEquals(first.noteId, card.noteId);
+                assertFalse("it isn't the top of AnkiDroid's queue", card.onTop);
+                anki.answer(card, 3, 3000);
+                assertEquals("answer recorded (deck selected in AnkiDroid: " + selected + ")", 2, reps(new long[] {card.noteId, card.ord}));
+                new Prefs(context).setDecks(Collections.singletonList(a));
+                assertEquals("progress leaves new cards out", 0, Progress.load(context).remaining() - Progress.load(context).remaining.get(0));
+            } finally {
+                prefs.setExcludeNew(false);
+            }
         }
     }
 

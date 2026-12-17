@@ -43,6 +43,14 @@ final class Prefs {
     int cardsPerUnlock() { return p.getInt("cards", 1); }
     void setCardsPerUnlock(int n) { p.edit().putInt("cards", n).apply(); }
 
+    /** Leave new cards for AnkiDroid: only show cards that are being learned or are due for review. */
+    boolean excludeNew() { return p.getBoolean("exclude_new", false); }
+    void setExcludeNew(boolean on) { p.edit().putBoolean("exclude_new", on).apply(); }
+
+    /** The colour chosen for a deck in the progress bar, or 0 if none was chosen. */
+    int deckColor(long deckId) { return p.getInt("color_" + deckId, 0); }
+    void setDeckColor(long deckId, int color) { p.edit().putInt("color_" + deckId, color).apply(); }
+
     /** Whether to show pictures and play audio from AnkiDroid's media folder (when it can be read). */
     boolean media() { return p.getBoolean("media", true); }
     void setMedia(boolean on) { p.edit().putBoolean("media", on).apply(); }
@@ -61,17 +69,22 @@ final class Prefs {
         /** Package name, or the site's domain. */
         final String id;
         final String label;
-        /** Minutes between reviews, or EVERY_TAP, or UNTIL_DONE. */
-        final int mode;
+        /** Minutes between reviews (may be a fraction), or EVERY_TAP, or UNTIL_DONE. */
+        final double mode;
         /** Cards per review (not used by UNTIL_DONE). */
         final int cards;
-        Target(boolean site, String id, String label, int mode, int cards) {
+        Target(boolean site, String id, String label, double mode, int cards) {
             this.site = site; this.id = id; this.label = label; this.mode = mode; this.cards = Math.max(1, cards);
         }
 
         String modeLabel() {
             if (mode == UNTIL_DONE) return "until reviews are done";
-            return cards + (cards == 1 ? " card " : " cards ") + (mode == EVERY_TAP ? "every tap" : "every " + mode + " min");
+            return cards + (cards == 1 ? " card " : " cards ") + (mode == EVERY_TAP ? "every tap" : "every " + minutes(mode) + " min");
+        }
+
+        /** "15", "0.5": no trailing zeros. */
+        static String minutes(double m) {
+            return m == Math.rint(m) ? Long.toString((long) m) : Double.toString(Math.round(m * 100) / 100.0);
         }
     }
 
@@ -81,7 +94,7 @@ final class Prefs {
             String[] f = line.split("\t");
             if (f.length < 4) continue;
             try {
-                out.add(new Target(f[0].equals("site"), f[1], f[2], Integer.parseInt(f[3]), f.length > 4 ? Integer.parseInt(f[4]) : 1));
+                out.add(new Target(f[0].equals("site"), f[1], f[2], Double.parseDouble(f[3]), f.length > 4 ? Integer.parseInt(f[4]) : 1));
             } catch (NumberFormatException ignored) { }
         }
         return out;
@@ -91,7 +104,7 @@ final class Prefs {
         StringBuilder raw = new StringBuilder();
         for (Target t : targets) {
             raw.append(t.site ? "site" : "app").append('\t').append(t.id).append('\t')
-                    .append(t.label.replace('\t', ' ').replace('\n', ' ')).append('\t').append(t.mode).append('\t').append(t.cards).append('\n');
+                    .append(t.label.replace('\t', ' ').replace('\n', ' ')).append('\t').append(Target.minutes(t.mode)).append('\t').append(t.cards).append('\n');
         }
         p.edit().putString("targets", raw.toString()).apply();
     }

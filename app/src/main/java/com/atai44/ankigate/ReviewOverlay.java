@@ -290,6 +290,15 @@ final class ReviewOverlay {
 
             @Override public void onPageFinished(WebView v, String url) {
                 loaded = true;
+                seen();   // in case the drawn-on-screen signal below never comes
+            }
+
+            /** The new card has replaced the old one; once that state is actually drawn, the card is in front of the user. */
+            @Override public void onPageCommitVisible(WebView v, String url) {
+                int load = loads;
+                v.postVisualStateCallback(load, new WebView.VisualStateCallback() {
+                    @Override public void onComplete(long id) { if (id == loads) seen(); }
+                });
             }
 
             @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
@@ -323,7 +332,7 @@ final class ReviewOverlay {
     private void showQuestion(Anki.Card c) {
         card = c;
         answerSide = false;
-        shownAt = SystemClock.elapsedRealtime();
+        shownAt = 0;   // the clock starts when the question is actually on screen, see seen()
         String count = goal > 1 ? (done + 1) + " / " + goal : goal == 0 && done > 0 ? done + " done" : "";
         header.setText(c.deckName.isEmpty() || count.isEmpty() ? c.deckName + count : c.deckName + "  ·  " + count);
         render();
@@ -336,6 +345,7 @@ final class ReviewOverlay {
     }
 
     private void showAnswer() {
+        seen();
         answerSide = true;
         render();
         List<String> front = sounds;
@@ -353,6 +363,11 @@ final class ReviewOverlay {
         }
     }
 
+    /** Starts timing the answer, the first time the question is visible. */
+    private void seen() {
+        if (shownAt == 0 && !answerSide && card != null) shownAt = SystemClock.elapsedRealtime();
+    }
+
     private void render() {
         String html = answerSide ? card.answer : card.question;
         if (web != null) {
@@ -368,6 +383,7 @@ final class ReviewOverlay {
         } else if (fallbackText != null) {
             fallbackText.setText(Html.fromHtml(CardHtml.clean(html), Html.FROM_HTML_MODE_COMPACT));
             ((ScrollView) fallbackText.getParent()).scrollTo(0, 0);
+            seen();
         }
     }
 
@@ -376,7 +392,7 @@ final class ReviewOverlay {
         busy = true;
         stopSound();
         Anki.Card answered = card;
-        long millis = Math.min(SystemClock.elapsedRealtime() - shownAt, 60_000);
+        long millis = shownAt == 0 ? 0 : Math.min(SystemClock.elapsedRealtime() - shownAt, 60_000);
         List<Long> deck = prefs.decks();
         io.execute(() -> {
             String error = null;
