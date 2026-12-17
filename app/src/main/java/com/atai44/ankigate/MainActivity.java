@@ -30,9 +30,6 @@ import java.util.List;
 
 /** Settings: grant what's needed, order the decks, turn the gate on or off. */
 public class MainActivity extends Activity {
-    private static final int[] CARD_COUNTS = {1, 3, 5, 10};
-    private static final int[] REMIND_MINUTES = {0, 15, 30, 60, 120, 240};
-    private static final String[] REMIND_LABELS = {"Off", "Every 15 min", "Every 30 min", "Every hour", "Every 2 hours", "Every 4 hours"};
     private Anki anki;
     private Prefs prefs;
     private LinearLayout root;
@@ -98,12 +95,7 @@ public class MainActivity extends Activity {
             return;
         }
 
-        label("Decks");
         deckPriority(decks);
-        picker("Cards per unlock", null, CARD_COUNTS, prefs.cardsPerUnlock(), prefs::setCardsPerUnlock);
-        picker("Reminders", REMIND_LABELS, REMIND_MINUTES, prefs.remindMinutes(), n -> { prefs.setRemindMinutes(n); Reminder.schedule(this); });
-        if (prefs.remindMinutes() > 0) picker("Cards per reminder", null, CARD_COUNTS, prefs.remindCards(), prefs::setRemindCards);
-
         targets();
 
         label("Cards");
@@ -226,40 +218,21 @@ public class MainActivity extends Activity {
     /** The apps and sites that cost reviews, each removable, then buttons to add more. */
     private void targets() {
         List<Prefs.Target> list = prefs.targets();
-        LinearLayout head = new LinearLayout(this);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = new TextView(this);
-        title.setText("Apps and websites");
-        title.setTextSize(13);
-        title.setTextColor(getColor(R.color.muted));
-        head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        head.addView(small("+ App", "Add app", true, this::pickApp));
-        head.addView(small("+ Website", "Add website", true, this::pickSite));
-        root.addView(head);
+        header("Rules", small("+ App", "Add app", true, this::pickApp), small("+ Website", "Add website", true, this::pickSite));
+        int unlock = prefs.cardsPerUnlock();
+        rule(glyph(android.R.drawable.ic_lock_idle_lock), "Unlock", unlock + (unlock == 1 ? " card" : " cards"), this::editUnlock, null);
+        int every = prefs.remindMinutes(), remind = prefs.remindCards();
+        rule(glyph(android.R.drawable.ic_popup_reminder), "Reminder",
+                every <= 0 ? "off" : remind + (remind == 1 ? " card" : " cards") + " every " + every + " min", this::editReminder, null);
         for (int i = 0; i < list.size(); i++) {
             int at = i;
             Prefs.Target t = list.get(i);
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            ImageView icon = new ImageView(this);
-            icon.setImageDrawable(Icons.of(this, t.site, t.id, t.label, this::draw));
-            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-            iconLp.rightMargin = dp(12);
-            row.addView(icon, iconLp);
-            TextView name = new TextView(this);
-            name.setText(t.label + "\n" + t.modeLabel());
-            name.setTextSize(16);
-            name.setTextColor(getColor(R.color.ink));
-            name.setPadding(0, dp(6), 0, dp(6));
-            name.setOnClickListener(v -> editRule(t));   // tap a rule to change it
-            row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-            row.addView(small("✕", "Remove", true, () -> askWhy("Remove", reason -> {
+            rule(Icons.of(this, t.site, t.id, t.label, this::draw), t.label, t.modeLabel(), () -> editRule(t), () -> askWhy("Remove", reason -> {
                 new Stats(this).recordTurnOff(System.currentTimeMillis(), "Removed " + t.label + " (" + t.modeLabel() + "): " + reason);
                 list.remove(at);
                 prefs.setTargets(list);
                 draw();
-            })));
-            root.addView(row);
+            }));
         }
         if (!list.isEmpty() && !WatchService.enabled(this)) {
             action("Allow blocking", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
@@ -268,6 +241,97 @@ public class MainActivity extends Activity {
                     + "tap ⋮ at the top right and choose \"Allow restricted settings\".", 14)
                     .setTextColor(getColor(R.color.muted));
         }
+    }
+
+    /** A section title with its add buttons on the same line. */
+    private void header(String name, View... buttons) {
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText(name);
+        title.setTextSize(13);
+        title.setTextColor(getColor(R.color.muted));
+        head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        for (View b : buttons) head.addView(b);
+        root.addView(head);
+    }
+
+    /** One rule: what sets it off and how many cards it costs. Tap to change it. */
+    private void rule(android.graphics.drawable.Drawable picture, String name, String what, Runnable edit, Runnable remove) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(52));
+        row.setOnClickListener(v -> edit.run());
+        ImageView icon = new ImageView(this);
+        icon.setImageDrawable(picture);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        iconLp.rightMargin = dp(12);
+        row.addView(icon, iconLp);
+        TextView title = new TextView(this);
+        title.setText(name);
+        title.setTextSize(16);
+        title.setTextColor(getColor(R.color.ink));
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView detail = new TextView(this);
+        detail.setText(what);
+        detail.setTextSize(14);
+        detail.setTextColor(getColor(R.color.muted));
+        detail.setPadding(dp(8), 0, 0, 0);
+        row.addView(detail);
+        Button x = small("✕", "Remove", remove != null, remove == null ? () -> { } : remove);
+        if (remove == null) x.setVisibility(View.INVISIBLE);   // keeps the columns lined up
+        row.addView(x);
+        root.addView(row);
+    }
+
+    private android.graphics.drawable.Drawable glyph(int res) {
+        android.graphics.drawable.Drawable d = getDrawable(res).mutate();
+        d.setTint(getColor(R.color.muted));
+        return d;
+    }
+
+    private void editUnlock() {
+        LinearLayout form = form();
+        EditText cards = number(form, "Cards per unlock", Integer.toString(prefs.cardsPerUnlock()), false);
+        new AlertDialog.Builder(this).setTitle("Unlock").setView(form)
+                .setPositiveButton("Save", (d, w) -> { prefs.setCardsPerUnlock(Math.max(1, parse(cards, 1))); draw(); })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void editReminder() {
+        LinearLayout form = form();
+        Spinner mode = new Spinner(this);
+        mode.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[] {"Regular intervals", "Off"}));
+        mode.setSelection(prefs.remindMinutes() > 0 ? 0 : 1);
+        form.addView(mode);
+        EditText minutes = number(form, "Minutes between reminders", Integer.toString(prefs.remindMinutes() > 0 ? prefs.remindMinutes() : 30), false);
+        EditText cards = number(form, "Cards per reminder", Integer.toString(prefs.remindCards()), false);
+        mode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                enable(minutes, pos == 0);
+                enable(cards, pos == 0);
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) { }
+        });
+        new AlertDialog.Builder(this).setTitle("Reminder").setView(form)
+                .setPositiveButton("Save", (d, w) -> {
+                    prefs.setRemindMinutes(mode.getSelectedItemPosition() == 1 ? 0 : Math.min(1440, Math.max(1, parse(minutes, 30))));
+                    prefs.setRemindCards(Math.max(1, parse(cards, 1)));
+                    Reminder.schedule(this);
+                    draw();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private LinearLayout form() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(24), dp(8), dp(24), 0);
+        return form;
     }
 
     private void pickApp() {
@@ -336,7 +400,7 @@ public class MainActivity extends Activity {
                     int pos = mode.getSelectedItemPosition();
                     double m = pos == 1 ? Prefs.Target.EVERY_TAP : pos == 2 ? Prefs.Target.UNTIL_DONE : minutes(minutes);
                     List<Prefs.Target> list = prefs.targets();
-                    Prefs.Target saved = new Prefs.Target(t.site, t.id, t.label, m, parse(cards, 1));
+                    Prefs.Target saved = new Prefs.Target(t.site, t.id, t.label, m, Math.max(1, parse(cards, 1)));
                     boolean replaced = false;
                     for (int i = 0; i < list.size(); i++) {
                         if (list.get(i).site == t.site && list.get(i).id.equals(t.id)) { list.set(i, saved); replaced = true; }
@@ -395,6 +459,13 @@ public class MainActivity extends Activity {
     /** Decks in priority order, each with up / down / remove, then a picker to add another. */
     private void deckPriority(List<Anki.Deck> all) {
         List<Long> order = prefs.decks();
+        ArrayList<Anki.Deck> addable = new ArrayList<>();
+        for (Anki.Deck d : all) if (!order.contains(d.id)) addable.add(d);
+        header("Decks", small("+ Deck", "Add deck", !addable.isEmpty(), () ->
+                new AlertDialog.Builder(this).setTitle("Deck")
+                        .setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, addable),
+                                (d, which) -> { order.add(addable.get(which).id); prefs.setDecks(order); draw(); })
+                        .show()));
         if (order.isEmpty()) text("Current AnkiDroid deck", 16).setTextColor(getColor(R.color.muted));
         for (int i = 0; i < order.size(); i++) {
             int at = i;
@@ -418,23 +489,6 @@ public class MainActivity extends Activity {
             row.addView(small("✕", "Remove", true, () -> { order.remove(at); prefs.setDecks(order); draw(); }));
             root.addView(row);
         }
-        ArrayList<Anki.Deck> addable = new ArrayList<>();
-        for (Anki.Deck d : all) if (!order.contains(d.id)) addable.add(d);
-        if (addable.isEmpty()) return;
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        Spinner picker = new Spinner(this);
-        picker.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, addable));
-        row.addView(picker, new LinearLayout.LayoutParams(0, -2, 1));
-        Button add = new Button(this);
-        add.setAllCaps(false);
-        add.setText("Add");
-        add.setOnClickListener(v -> {
-            Anki.Deck d = (Anki.Deck) picker.getSelectedItem();
-            if (d != null) { order.add(d.id); prefs.setDecks(order); draw(); }
-        });
-        row.addView(add);
-        root.addView(row);
     }
 
     private View dot(int color, int sizeDp) {
@@ -494,34 +548,6 @@ public class MainActivity extends Activity {
         b.setMinimumWidth(0);
         b.setOnClickListener(v -> r.run());
         return b;
-    }
-
-    /** One row: a name and a drop-down of numbers (shown through {@code labels} if given) that saves the chosen one. */
-    private void picker(String name, String[] labels, int[] values, int current, java.util.function.IntConsumer save) {
-        ArrayList<String> shown = new ArrayList<>();
-        for (int i = 0; i < values.length; i++) shown.add(labels == null ? Integer.toString(values[i]) : labels[i]);
-        Spinner s = new Spinner(this);
-        s.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, shown));
-        int[] chosen = {values[0]};   // a spinner starts on its first entry
-        for (int i = 0; i < values.length; i++) if (values[i] == current) { s.setSelection(i); chosen[0] = current; }
-        s.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                if (values[pos] == chosen[0]) return;
-                chosen[0] = values[pos];
-                save.accept(values[pos]);
-                if (labels != null) draw();   // choosing one of these changes what else is shown
-            }
-            @Override public void onNothingSelected(AdapterView<?> p) { }
-        });
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = new TextView(this);
-        title.setText(name);
-        title.setTextSize(16);
-        title.setTextColor(getColor(R.color.ink));
-        row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        row.addView(s, new LinearLayout.LayoutParams(-2, -2));
-        root.addView(row);
     }
 
     /** A permission was revoked: stop the listener so it can't fail silently. */
