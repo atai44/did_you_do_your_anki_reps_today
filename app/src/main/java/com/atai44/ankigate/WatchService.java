@@ -30,6 +30,7 @@ public class WatchService extends AccessibilityService {
     /** After finding nothing due, don't ask AnkiDroid again for this long. */
     private static final long QUIET_MS = 60_000;
     private static final long TAP_DELAY_MS = 350;
+    private static final long RETRY_MS = 3_000;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Map<String, Long> lastReview = new HashMap<>();
@@ -160,7 +161,7 @@ public class WatchService extends AccessibilityService {
 
     private void review(Prefs.Target t, int cards) {
         boolean untilDone = t.mode == Prefs.Target.UNTIL_DONE;
-        GateService.request(t.site ? Trigger.WEBSITE : Trigger.APP, cards, untilDone, outcome -> {
+        boolean asked = GateService.request(t.site ? Trigger.WEBSITE : Trigger.APP, cards, untilDone, outcome -> {
             long now = SystemClock.elapsedRealtime();
             lastReview.put(key(t), now);
             switch (outcome) {
@@ -173,6 +174,8 @@ public class WatchService extends AccessibilityService {
             if (untilDone && outcome == ReviewOverlay.Outcome.DONE) quietUntil = now + QUIET_MS;
             main.post(check);
         });
+        // Anki Jail is off, still starting, or showing another review: look again shortly (taps simply don't count).
+        if (!asked && t.mode != Prefs.Target.EVERY_TAP) main.postDelayed(check, RETRY_MS);
     }
 
     /** Gets out of the app (Home), or off the site (Back until it's gone, then Home if it's still there). */

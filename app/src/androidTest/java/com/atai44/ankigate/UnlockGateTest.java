@@ -117,11 +117,11 @@ public class UnlockGateTest {
 
         unlock();
         for (int i = 1; i <= 2; i++) {
-            assertNotNull(device.wait(Until.findObject(By.text(i + " / 2")), SHOW_TIMEOUT));
+            assertNotNull(device.wait(Until.findObject(By.textEndsWith(i + " / 2")), SHOW_TIMEOUT));
             device.findObject(By.text("Show answer")).click();
             UiObject2 easy = device.wait(Until.findObject(easeButton("Easy")), 10_000);
             easy.click();
-            device.wait(Until.gone(By.text(i + " / 2")), GONE_TIMEOUT);
+            device.wait(Until.gone(By.textEndsWith(i + " / 2")), GONE_TIMEOUT);
         }
         assertTrue(device.wait(Until.gone(By.text("Show answer")), GONE_TIMEOUT));
         assertEquals(before + 2, totalReps(deck));
@@ -387,12 +387,12 @@ public class UnlockGateTest {
     @Test public void chosenAppAsksForReviewsUntilDoneAndCanBeLeft() throws Exception {
         long deck = deckWith("app", 2);
         enable(deck, 1);
-        String settings = "com.android.settings";
-        prefs.setTargets(Collections.singletonList(new Prefs.Target(false, settings, "Settings", Prefs.Target.UNTIL_DONE)));
+        String settings = "com.android.deskclock";   // not Settings: Android hides other apps' overlays over that
+        prefs.setTargets(Collections.singletonList(new Prefs.Target(false, settings, "Clock", Prefs.Target.UNTIL_DONE)));
         String before = watcherOn(true);
         try {
             long reps = totalReps(deck);
-            shell("am start -a android.settings.SETTINGS");
+            shell("monkey -p " + settings + " -c android.intent.category.LAUNCHER 1");
             assertNotNull("opening the app asks for a review", device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
             assertNotNull(device.findObject(By.text("Leave")));
             device.findObject(By.text("Leave")).click();
@@ -400,7 +400,7 @@ public class UnlockGateTest {
             assertTrue("Leave goes to the home screen", device.wait(Until.gone(By.pkg(settings).depth(0)), 20_000));
             assertEquals(reps, totalReps(deck));
 
-            shell("am start -a android.settings.SETTINGS");
+            shell("monkey -p " + settings + " -c android.intent.category.LAUNCHER 1");
             for (int i = 0; i < 2; i++) {   // until done: both due cards, though "cards per unlock" is 1
                 assertNotNull("coming back asks again", device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
                 device.findObject(By.text("Show answer")).click();
@@ -419,11 +419,11 @@ public class UnlockGateTest {
     @Test public void everyTapModeAsksAfterATap() throws Exception {
         long deck = deckWith("tap", 2);
         enable(deck, 1);
-        String settings = "com.android.settings";
-        prefs.setTargets(Collections.singletonList(new Prefs.Target(false, settings, "Settings", Prefs.Target.EVERY_TAP)));
+        String settings = "com.android.deskclock";   // not Settings: Android hides other apps' overlays over that
+        prefs.setTargets(Collections.singletonList(new Prefs.Target(false, settings, "Clock", Prefs.Target.EVERY_TAP)));
         String before = watcherOn(true);
         try {
-            shell("am start -a android.settings.SETTINGS");
+            shell("monkey -p " + settings + " -c android.intent.category.LAUNCHER 1");
             assertNotNull(device.wait(Until.findObject(By.pkg(settings).depth(0)), 30_000));
             assertNull("just opening it asks for nothing", device.wait(Until.findObject(By.text("Show answer")), 8_000));
             device.click(device.getDisplayWidth() / 2, device.getDisplayHeight() / 2);
@@ -443,6 +443,9 @@ public class UnlockGateTest {
         String before = android.provider.Settings.Secure.getString(cr, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
         shell("settings put secure enabled_accessibility_services " + PKG + "/" + PKG + ".WatchService");
         shell("settings put secure accessibility_enabled 1");
+        device.wakeUp();
+        shell("wm dismiss-keyguard");
+        device.pressHome();
         for (int i = 0; i < 40 && !WatchService.enabled(context); i++) Thread.sleep(250);
         Thread.sleep(3_000);
         return before == null ? "" : before;
