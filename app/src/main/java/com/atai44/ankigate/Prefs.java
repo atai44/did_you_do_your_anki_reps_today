@@ -42,4 +42,45 @@ final class Prefs {
 
     int cardsPerUnlock() { return p.getInt("cards", 1); }
     void setCardsPerUnlock(int n) { p.edit().putInt("cards", n).apply(); }
+
+    /** Minutes between reminder notifications; 0 = no reminders. */
+    int remindMinutes() { return p.getInt("remind_minutes", 0); }
+    void setRemindMinutes(int n) { p.edit().putInt("remind_minutes", n).apply(); }
+
+    int remindCards() { return p.getInt("remind_cards", 1); }
+    void setRemindCards(int n) { p.edit().putInt("remind_cards", n).apply(); }
+
+    /** An app or website that costs reviews to use. */
+    static final class Target {
+        static final int EVERY_TAP = 0, UNTIL_DONE = -1;
+        final boolean site;
+        /** Package name, or the site's domain. */
+        final String id;
+        final String label;
+        /** Minutes between reviews, or EVERY_TAP, or UNTIL_DONE. */
+        final int mode;
+        Target(boolean site, String id, String label, int mode) { this.site = site; this.id = id; this.label = label; this.mode = mode; }
+
+        String modeLabel() {
+            return mode == EVERY_TAP ? "every tap" : mode == UNTIL_DONE ? "until reviews are done" : "every " + mode + " min";
+        }
+    }
+
+    List<Target> targets() {
+        ArrayList<Target> out = new ArrayList<>();
+        for (String line : p.getString("targets", "").split("\n")) {
+            String[] f = line.split("\t");
+            if (f.length == 4) out.add(new Target(f[0].equals("site"), f[1], f[2], Integer.parseInt(f[3])));
+        }
+        return out;
+    }
+
+    void setTargets(List<Target> targets) {
+        StringBuilder raw = new StringBuilder();
+        for (Target t : targets) {
+            raw.append(t.site ? "site" : "app").append('\t').append(t.id).append('\t')
+                    .append(t.label.replace('\t', ' ').replace('\n', ' ')).append('\t').append(t.mode).append('\n');
+        }
+        p.edit().putString("targets", raw.toString()).apply();
+    }
 }

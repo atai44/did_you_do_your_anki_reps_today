@@ -3,9 +3,13 @@ package com.atai44.ankigate;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -23,15 +27,18 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.io.File;
+import java.io.FileInputStream;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -43,14 +50,25 @@ import java.util.concurrent.Executors;
  * reached or nothing is due, the phone is never blocked.
  */
 final class ReviewOverlay {
-    /** How long "Hold to skip" must be held. Long on purpose: it's an escape hatch, not a shortcut. */
+    /** How long Skip must be held. Long on purpose: it's an escape hatch, not a shortcut. */
     static final long SKIP_HOLD_MS = 15_000;
+
+    /** How a review session ended. */
+    enum Outcome { DONE, SKIPPED, LEFT, NOTHING }
+
+    interface Listener {
+        /** A session ended, or never started because nothing was due. */
+        void closed(Trigger trigger, Outcome outcome);
+        /** A card was answered and saved. */
+        void answered();
+    }
 
     private final Context context;
     private final WindowManager wm;
     private final Anki anki;
     private final Prefs prefs;
-    private final Runnable onClosed;
+    private final Stats stats;
+    private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final boolean night;
@@ -60,14 +78,18 @@ final class ReviewOverlay {
     private LinearLayout column, buttons;
     private FrameLayout cardHost;
     private WebView web;
-    private TextView fallbackText, header, status;
-    private Button skip;
+    private TextView fallbackText, header, status, skip, leave;
+    private SkipRing ring;
+    private MediaPlayer player;
+    private List<String> sounds = Collections.emptyList();
     private boolean busy, released, answerSide;
     private Anki.Card card;
     private long shownAt;
-    private int done, goal;
+    private int done, goal, bottomInset;
+    private Trigger trigger = Trigger.UNLOCK;
+    private boolean canLeave;
 
-    ReviewOverlay(Context context, Runnable onClosed) {
+    ReviewOverlay(Context context, Listener listener) {
         night = (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         this.context = new ContextThemeWrapper(context, night
                 ? android.R.style.Theme_Material_NoActionBar
@@ -78,22 +100,30 @@ final class ReviewOverlay {
         this.wm = context.getSystemService(WindowManager.class);
         this.anki = new Anki(context);
         this.prefs = new Prefs(context);
-        this.onClosed = onClosed;
+        this.stats = new Stats(context);
+        this.listener = listener;
     }
 
     boolean showing() { return root != null; }
+    boolean idle() { return !released && !busy && root == null; }
 
-    /** Loads the next due card and, if there is one, covers the screen with it. */
-    void show(boolean explain) {
-        if (released || busy || root != null) return;
+    /**
+     * Loads the next due card and, if there is one, covers the screen with it.
+     * {@code cards} is how many must be answered; 0 means keep going until nothing is due.
+     * Returns false (and does nothing) if a review is already up.
+     */
+    boolean show(Trigger trigger, int cards, boolean canLeave, boolean explain) {
+        if (!idle()) return false;
         if (!Settings.canDrawOverlays(context) || !anki.hasPermission()) {
             if (explain) Toast.makeText(context, "Finish setup in Anki Jail first.", Toast.LENGTH_LONG).show();
-            onClosed.run();
-            return;
+            listener.closed(trigger, Outcome.NOTHING);
+            return true;
         }
         busy = true;
+        this.trigger = trigger;
+        this.canLeave = canLeave;
         List<Long> deck = prefs.decks();
-        goal = Math.max(1, prefs.cardsPerUnlock());
+        goal = Math.max(0, cards);
         done = 0;
         io.execute(() -> {
             Anki.Card next = null;
@@ -106,25 +136,27 @@ final class ReviewOverlay {
                 if (released) return;
                 if (c == null) {
                     if (explain) Toast.makeText(context, why, Toast.LENGTH_LONG).show();
-                    onClosed.run();
+                    listener.closed(trigger, Outcome.NOTHING);
                     return;
                 }
                 attach();
                 showQuestion(c);
             });
         });
+        return true;
     }
 
     /** The service is going away: never show again and remove any window. */
     void release() {
         released = true;
         io.shutdownNow();
-        hide();
+        hide(Outcome.SKIPPED);
     }
 
-    void hide() {
+    private void hide(Outcome outcome) {
         if (root == null) return;
         main.removeCallbacksAndMessages(null);
+        stopSound();
         wm.removeViewImmediate(root);
         if (web != null) web.destroy();
         web = null;
@@ -132,7 +164,7 @@ final class ReviewOverlay {
         cardHost = null;
         root = null;
         card = null;
-        onClosed.run();
+        listener.closed(trigger, outcome);
     }
 
     private void attach() {
@@ -148,17 +180,33 @@ final class ReviewOverlay {
         column.setOrientation(LinearLayout.VERTICAL);
         frame.addView(column);
         // Draw edge to edge (under the status and navigation bars) but keep content clear of them.
+        // The answer buttons run right to the bottom edge; only their labels stay above the navigation bar.
         frame.setOnApplyWindowInsetsListener((v, insets) -> {
-            int pad = dp(16);
             int[] bars = systemBars(insets);
-            column.setPadding(pad + bars[0], pad + bars[1], pad + bars[2], pad + bars[3]);
+            column.setPadding(bars[0], bars[1], bars[2], 0);
+            bottomInset = bars[3];
+            for (int i = 0; i < buttons.getChildCount(); i++) buttons.getChildAt(i).setPadding(0, 0, 0, bottomInset);
+            buttons.getLayoutParams().height = dp(BAR_DP) + bottomInset;
+            buttons.requestLayout();
             return insets;
         });
 
+        LinearLayout top = new LinearLayout(context);
+        top.setGravity(Gravity.CENTER_VERTICAL);
         header = new TextView(context);
         header.setTextColor(muted);
         header.setTextSize(14);
-        column.addView(header);
+        header.setSingleLine(true);
+        header.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        header.setPadding(dp(16), dp(12), dp(8), dp(12));
+        top.addView(header, new LinearLayout.LayoutParams(0, -2, 1));
+        leave = link("Leave");
+        leave.setVisibility(canLeave ? View.VISIBLE : View.GONE);
+        leave.setOnClickListener(v -> hide(Outcome.LEFT));
+        top.addView(leave);
+        skip = link("Skip");
+        top.addView(skip);
+        column.addView(top);
 
         cardHost = new FrameLayout(context);
         column.addView(cardHost, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -166,19 +214,17 @@ final class ReviewOverlay {
 
         status = new TextView(context);
         status.setTextColor(ink);
+        status.setPadding(dp(16), dp(8), dp(16), dp(8));
         status.setVisibility(View.GONE);
         column.addView(status);
 
         buttons = new LinearLayout(context);
-        column.addView(buttons, new LinearLayout.LayoutParams(-1, -2));
+        column.addView(buttons, new LinearLayout.LayoutParams(-1, dp(BAR_DP)));
 
-        skip = new Button(context, null, android.R.attr.borderlessButtonStyle);
-        skip.setAllCaps(false);
-        skip.setTextColor(muted);
+        ring = new SkipRing(context);
+        ring.setVisibility(View.GONE);
+        frame.addView(ring, new FrameLayout.LayoutParams(dp(160), dp(160), Gravity.CENTER));
         armSkip();
-        LinearLayout.LayoutParams skipLp = new LinearLayout.LayoutParams(-2, -2);
-        skipLp.gravity = Gravity.CENTER_HORIZONTAL;
-        column.addView(skip, skipLp);
 
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -228,7 +274,22 @@ final class ReviewOverlay {
         web.setBackgroundColor(paper);
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                String url = r.getUrl().toString();
+                if (url.startsWith(CardHtml.PLAY_URL)) {
+                    try { play(Integer.parseInt(url.substring(CardHtml.PLAY_URL.length())), false); } catch (NumberFormatException ignored) { }
+                }
                 return true;   // links in a card must not navigate away from it
+            }
+
+            /** Pictures and other files a card refers to come from AnkiDroid's media folder. */
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                if (!Media.HOST.equals(r.getUrl().getHost())) return null;
+                String name = r.getUrl().getLastPathSegment();
+                File f = r.getUrl().getPathSegments().size() == 1 ? Media.file(name) : null;
+                try {
+                    if (f != null) return new WebResourceResponse(Media.mime(name), null, new FileInputStream(f));
+                } catch (java.io.IOException ignored) { }
+                return new WebResourceResponse("text/plain", "utf-8", 404, "Not found", Collections.emptyMap(), new java.io.ByteArrayInputStream(new byte[0]));
             }
 
             @Override public void onPageFinished(WebView v, String url) {
@@ -267,26 +328,32 @@ final class ReviewOverlay {
         card = c;
         answerSide = false;
         shownAt = SystemClock.elapsedRealtime();
-        header.setText(goal > 1 ? (done + 1) + " / " + goal : "");
+        String count = goal > 1 ? (done + 1) + " / " + goal : goal == 0 && done > 0 ? done + " done" : "";
+        header.setText(c.deckName.isEmpty() || count.isEmpty() ? c.deckName + count : c.deckName + "  ·  " + count);
         render();
+        sounds = CardHtml.sounds(c.question);
+        play(0, true);
         buttons.removeAllViews();
-        Button show = button("Show answer");
+        TextView show = button("Show answer", night ? 0xFF3C4043 : 0xFF202124);
         show.setOnClickListener(v -> showAnswer());
-        buttons.addView(show, new LinearLayout.LayoutParams(-1, -2));
+        buttons.addView(show, new LinearLayout.LayoutParams(0, -1, 1));
     }
 
     private void showAnswer() {
         answerSide = true;
         render();
+        List<String> front = sounds;
+        sounds = CardHtml.sounds(card.answer);
+        play(CardHtml.repeatedSounds(front, sounds), true);
         buttons.removeAllViews();
         String[] labels = CardHtml.labels(card.buttons);
         boolean times = prefs.showIntervals();
         for (int i = 0; i < labels.length; i++) {
             int ease = i + 1;
             String time = times && i < card.nextTimes.length ? card.nextTimes[i] : "";
-            Button b = button(time.isEmpty() ? labels[i] : labels[i] + "\n" + time);
+            TextView b = button(time.isEmpty() ? labels[i] : labels[i] + "\n" + time, CardHtml.color(labels[i]));
             b.setOnClickListener(v -> answer(ease));
-            buttons.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+            buttons.addView(b, new LinearLayout.LayoutParams(0, -1, 1));
         }
     }
 
@@ -295,7 +362,7 @@ final class ReviewOverlay {
         if (web != null) {
             int load = ++loads;
             loaded = false;
-            web.loadDataWithBaseURL(null, CardHtml.page(html, card.css, card.ord, night, answerSide), "text/html", "utf-8", null);
+            web.loadDataWithBaseURL(Media.BASE_URL, CardHtml.page(html, card.css, card.ord, night, answerSide), "text/html", "utf-8", null);
             main.postDelayed(() -> {
                 if (web != null && load == loads && !loaded) {   // renderer hung: never leave a blank card
                     webViewFailed = true;
@@ -311,68 +378,134 @@ final class ReviewOverlay {
     private void answer(int ease) {
         if (busy) return;
         busy = true;
+        stopSound();
         Anki.Card answered = card;
         long millis = Math.min(SystemClock.elapsedRealtime() - shownAt, 60_000);
         List<Long> deck = prefs.decks();
         io.execute(() -> {
+            String error = null;
             Anki.Card next = null;
-            boolean saved;
             try {
                 anki.answer(answered, ease, millis);
-                saved = true;
-                if (done + 1 < goal) next = anki.nextCard(deck);
             } catch (RuntimeException e) {
-                saved = false;
+                error = e.getMessage() == null || e.getMessage().isEmpty() ? "Couldn't save the answer in AnkiDroid." : e.getMessage();
             }
-            boolean ok = saved;
+            if (error == null) {
+                stats.recordAnswer(trigger, millis);
+                // The answer is saved; if the next card can't be fetched, just end the session.
+                try { if (goal == 0 || done + 1 < goal) next = anki.nextCard(deck); } catch (RuntimeException ignored) { }
+            }
+            String problem = error;
             Anki.Card n = next;
             main.post(() -> {
                 busy = false;
                 if (root == null) return;
-                if (!ok) {
-                    status.setText("Couldn't save the answer in AnkiDroid.");
+                if (problem != null) {
+                    status.setText(problem);
                     status.setVisibility(View.VISIBLE);
                     skip.setOnTouchListener(null);
                     skip.setText("Close");
-                    skip.setOnClickListener(v -> hide());
+                    skip.setOnClickListener(v -> hide(Outcome.SKIPPED));
                     return;
                 }
                 done++;
-                if (n == null) hide();
+                listener.answered();
+                if (n == null) hide(Outcome.DONE);
                 else showQuestion(n);
             });
         });
     }
 
-    /** "Hold to skip" only works if held for SKIP_HOLD_MS; letting go starts over. */
+    /** Skip only works if held for SKIP_HOLD_MS; a ring fills while holding and letting go starts over. */
     @SuppressLint("ClickableViewAccessibility")
     private void armSkip() {
-        long seconds = SKIP_HOLD_MS / 1000;
-        skip.setText("Hold " + seconds + "s to skip");
         long[] pressedAt = {0};
         Runnable tick = new Runnable() {
             @Override public void run() {
-                long left = SKIP_HOLD_MS - (SystemClock.elapsedRealtime() - pressedAt[0]);
-                if (left <= 0) { hide(); return; }
-                skip.setText("Keep holding… " + ((left + 999) / 1000) + "s");
-                main.postDelayed(this, 200);
+                long held = SystemClock.elapsedRealtime() - pressedAt[0];
+                if (held >= SKIP_HOLD_MS) { hide(Outcome.SKIPPED); return; }
+                ring.setProgress(held / (float) SKIP_HOLD_MS);
+                main.postDelayed(this, 16);
             }
         };
         skip.setOnTouchListener((v, e) -> {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     pressedAt[0] = SystemClock.elapsedRealtime();
+                    ring.setProgress(0);
+                    ring.setVisibility(View.VISIBLE);
                     main.post(tick);
                     return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     main.removeCallbacks(tick);
-                    if (root != null) skip.setText("Hold " + seconds + "s to skip");
+                    if (root != null) ring.setVisibility(View.GONE);
                     return true;
                 default:
                     return true;
             }
         });
+    }
+
+    /** A circle that fills as Skip is held, with "Skip" in the middle. */
+    private final class SkipRing extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float progress;
+
+        SkipRing(Context c) { super(c); }
+
+        void setProgress(float p) { progress = p; invalidate(); }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight(), stroke = dp(10), r = Math.min(w, h) / 2f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(night ? 0xEE202124 : 0xEEFFFFFF);
+            canvas.drawCircle(w / 2, h / 2, r, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(stroke);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setColor(night ? 0xFF5F6368 : 0xFFDADCE0);
+            canvas.drawCircle(w / 2, h / 2, r - stroke, paint);
+            paint.setColor(ink);
+            canvas.drawArc(stroke, stroke, w - stroke, h - stroke, -90, 360 * progress, false, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTextSize(dp(22));
+            canvas.drawText("Skip", w / 2, h / 2 - (paint.ascent() + paint.descent()) / 2, paint);
+        }
+    }
+
+    // ---- audio ----
+
+    /** Plays this side's sounds from {@code from} on, one after another. Automatic play can be cut short by the next card. */
+    private void play(int from, boolean auto) {
+        stopSound();
+        if (from < 0 || from >= sounds.size()) return;
+        File f = Media.file(sounds.get(from));
+        if (f == null) {
+            if (auto) play(from + 1, true);
+            return;
+        }
+        try {
+            MediaPlayer p = new MediaPlayer();
+            player = p;
+            p.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+            p.setDataSource(f.getPath());
+            p.setOnPreparedListener(MediaPlayer::start);
+            p.setOnCompletionListener(mp -> { if (player == mp && auto) play(from + 1, true); });
+            p.setOnErrorListener((mp, what, extra) -> { if (player == mp) stopSound(); return true; });
+            p.prepareAsync();
+        } catch (Exception e) {
+            stopSound();
+        }
+    }
+
+    private void stopSound() {
+        if (player == null) return;
+        MediaPlayer p = player;
+        player = null;
+        try { p.release(); } catch (RuntimeException ignored) { }
     }
 
     /** left, top, right, bottom insets of the status bar, navigation bar and display cutout. */
@@ -385,11 +518,30 @@ final class ReviewOverlay {
                 insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom()};
     }
 
-    private Button button(String text) {
-        Button b = new Button(context);
-        b.setAllCaps(false);
+    private static final int BAR_DP = 72;
+
+    /** A flat answer button that fills its share of the bar. */
+    private TextView button(String text, int color) {
+        TextView b = new TextView(context);
         b.setText(text);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(16);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(0, 0, 0, bottomInset);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x40FFFFFF), new android.graphics.drawable.ColorDrawable(color), null));
+        b.setClickable(true);
+        b.setFocusable(true);
         return b;
+    }
+
+    private TextView link(String text) {
+        TextView t = new TextView(context);
+        t.setText(text);
+        t.setTextColor(muted);
+        t.setTextSize(14);
+        t.setPadding(dp(16), dp(12), dp(16), dp(12));
+        return t;
     }
 
     private int dp(int v) {

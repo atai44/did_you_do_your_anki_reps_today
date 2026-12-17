@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Anki Jail</string>
+    <string name="watch_description">Sees which app or website is open, so Anki Jail can ask for reviews in the ones you chose. Nothing is stored or sent anywhere.</string>
 </resources>

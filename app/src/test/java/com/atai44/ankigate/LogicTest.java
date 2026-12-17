@@ -1,0 +1,78 @@
+package com.atai44.ankigate;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import java.util.Calendar;
+import org.junit.Test;
+
+public class LogicTest {
+    @Test public void hostOfAnAddressBar() {
+        assertEquals("m.youtube.com", WatchService.host("https://m.youtube.com/watch?v=1"));
+        assertEquals("youtube.com", WatchService.host("YouTube.com"));
+        assertEquals("example.org", WatchService.host("example.org:8080/x"));
+        assertEquals("", WatchService.host("how to tie a tie"));
+        assertEquals("", WatchService.host("Search or type URL"));
+        assertEquals("", WatchService.host(""));
+    }
+
+    @Test public void siteMatchesItsSubdomainsOnly() {
+        assertTrue(WatchService.onSite("youtube.com", "youtube.com"));
+        assertTrue(WatchService.onSite("m.youtube.com", "youtube.com"));
+        assertFalse(WatchService.onSite("notyoutube.com", "youtube.com"));
+        assertFalse(WatchService.onSite("", "youtube.com"));
+    }
+
+    @Test public void typedWebsiteIsReducedToItsDomain() {
+        assertEquals("youtube.com", WatchService.domain(" https://www.YouTube.com/feed "));
+        assertEquals("", WatchService.domain("youtube"));
+    }
+
+    @Test public void paceComparesReviewsDoneWithTimeOfDay() {
+        assertEquals(Progress.AHEAD, Progress.pace(0.5, 0.5));
+        assertEquals(Progress.BEHIND, Progress.pace(0.3, 0.5));
+        assertEquals(Progress.FAR_BEHIND, Progress.pace(0.1, 0.5));
+        assertEquals(Progress.FAR_BEHIND, Progress.pace(0.7, 1.3));
+        assertEquals(Progress.AHEAD, Progress.pace(1.0, 1.3));
+    }
+
+    @Test public void barShowsDoneThenLeftPerDeck() {
+        Progress p = new Progress();
+        p.names.add("a"); p.remaining.add(3); p.done.add(1);
+        p.names.add("b"); p.remaining.add(4); p.done.add(-1);   // unknown counts as none done
+        assertArrayEquals(new float[] {0.125f, 0f, 0.375f, 0.5f}, p.segments(), 0.0001f);
+        assertEquals(7, p.remaining());
+        assertEquals(-1, p.done());
+    }
+
+    @Test public void timeEstimates() {
+        assertEquals("1 min", Progress.eta(10));
+        assertEquals("7 min", Progress.eta(420));
+        assertEquals("1 h 5 min", Progress.eta(3900));
+    }
+
+    @Test public void ankiDayStartsAtFour() {
+        Calendar c = Calendar.getInstance();
+        c.set(2026, Calendar.MARCH, 10, 3, 30, 0);
+        assertEquals("2026-03-09", Stats.dayKey(c.getTimeInMillis()));
+        c.set(2026, Calendar.MARCH, 10, 4, 30, 0);
+        assertEquals("2026-03-10", Stats.dayKey(c.getTimeInMillis()));
+    }
+
+    @Test public void durations() {
+        assertEquals("8m", Stats.duration(8 * 60_000L));
+        assertEquals("5h 12m", Stats.duration((5 * 60 + 12) * 60_000L));
+        assertEquals("3d 4h", Stats.duration((3 * 24 * 60 + 4 * 60 + 9) * 60_000L));
+    }
+
+    @Test public void onlyOldAnkiDroidNeedsUpdating() {
+        assertFalse(Anki.refreshesAfterOutsideAnswers("2.24.0"));
+        assertFalse(Anki.refreshesAfterOutsideAnswers("2.20.1"));
+        assertTrue(Anki.refreshesAfterOutsideAnswers("2.25.0"));
+        assertTrue(Anki.refreshesAfterOutsideAnswers("2.25.3"));
+        assertTrue(Anki.refreshesAfterOutsideAnswers("3.0"));
+        assertTrue(Anki.refreshesAfterOutsideAnswers(""));
+    }
+}

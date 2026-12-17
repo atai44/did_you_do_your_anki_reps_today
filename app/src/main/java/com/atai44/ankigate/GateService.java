@@ -1,10 +1,10 @@
 package com.atai44.ankigate;
 
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.app.KeyguardManager;
 import android.app.Service;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -13,22 +13,36 @@ import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.SystemClock;
 
 /**
- * Keeps unlock receivers alive (they can't be declared in the manifest) and shows
- * the review overlay every time the phone is unlocked.
+ * Runs while Anki Jail is on. Keeps the unlock receivers alive (they can't be declared in the
+ * manifest), owns the review overlay that every trigger uses, and shows today's progress in
+ * its notification.
  */
 public class GateService extends Service {
-    static final String ACTION_SHOW_NOW = "com.atai44.ankigate.SHOW_NOW";
-    private static final String CHANNEL = "gate";
+    private static final String ACTION_SHOW = "com.atai44.ankigate.SHOW", EXTRA_TRIGGER = "trigger";
+    private static final String CHANNEL = "progress";
+
+    /** The running service, for the other parts of the app that live in this process. */
+    static volatile GateService instance;
+
+    /** Told how a review asked for with {@link #request} ended. */
+    interface Callback { void closed(ReviewOverlay.Outcome outcome); }
 
     private ReviewOverlay overlay;
-    private final BroadcastReceiver unlock = new BroadcastReceiver() {
+    private Callback callback;
+    private Progress progress;
+    private final BroadcastReceiver events = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
+            long now = System.currentTimeMillis();
+            new Stats(GateService.this).activeAlive(now);
+            if (Intent.ACTION_SHUTDOWN.equals(i.getAction())) return;
+            Progress.refresh(GateService.this, null);
             // USER_PRESENT means the lock screen was passed. Phones with no lock screen
             // never send it, so for those the screen turning on counts as the unlock.
             if (Intent.ACTION_USER_PRESENT.equals(i.getAction()) || !getSystemService(KeyguardManager.class).isKeyguardLocked()) {
-                overlay.show(false);
+                if (new Prefs(GateService.this).enabled()) overlay.show(Trigger.UNLOCK, new Prefs(GateService.this).cardsPerUnlock(), false, false);
             }
         }
     };
@@ -37,48 +51,116 @@ public class GateService extends Service {
         context.startForegroundService(new Intent(context, GateService.class));
     }
 
-    static void showNow(Context context) {
-        context.startForegroundService(new Intent(context, GateService.class).setAction(ACTION_SHOW_NOW));
+    /** Shows a review now, whether or not Anki Jail is on. */
+    static void show(Context context, Trigger trigger) {
+        context.startForegroundService(new Intent(context, GateService.class).setAction(ACTION_SHOW).putExtra(EXTRA_TRIGGER, trigger.name()));
     }
 
     static void stop(Context context) {
         context.stopService(new Intent(context, GateService.class));
     }
 
+    /**
+     * Asks for a review from inside the app (the app and website watcher). Returns false if
+     * Anki Jail is off or a review is already up; otherwise the callback hears how it ended.
+     */
+    static boolean request(Trigger trigger, int cards, boolean canLeave, Callback callback) {
+        GateService s = instance;
+        if (s == null || !s.overlay.idle() || !new Prefs(s).enabled()) return false;
+        s.callback = callback;
+        if (s.overlay.show(trigger, cards, canLeave, false)) return true;
+        s.callback = null;
+        return false;
+    }
+
+    static boolean reviewing() {
+        GateService s = instance;
+        return s != null && !s.overlay.idle();
+    }
+
     @Override public void onCreate() {
         super.onCreate();
-        overlay = new ReviewOverlay(this, () -> { if (!new Prefs(this).enabled()) stopSelf(); });
+        overlay = new ReviewOverlay(this, new ReviewOverlay.Listener() {
+            @Override public void closed(Trigger trigger, ReviewOverlay.Outcome outcome) { onClosed(trigger, outcome); }
+            @Override public void answered() { Progress.refresh(GateService.this, null); }
+        });
         IntentFilter filter = new IntentFilter(Intent.ACTION_USER_PRESENT);
         filter.addAction(Intent.ACTION_SCREEN_ON);
-        registerReceiver(unlock, filter);
+        filter.addAction(Intent.ACTION_SHUTDOWN);
+        registerReceiver(events, filter);
+        instance = this;
+        if (new Prefs(this).enabled()) {
+            long now = System.currentTimeMillis();
+            new Stats(this).activeStart(now, now - SystemClock.elapsedRealtime());
+            Reminder.schedule(this);
+        }
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         goForeground();
+        Progress.refresh(this, null);
         Prefs prefs = new Prefs(this);
-        boolean showNow = intent != null && ACTION_SHOW_NOW.equals(intent.getAction());
-        if (showNow) overlay.show(true);
-        else if (!prefs.enabled() && !overlay.showing()) stopSelf();
+        if (intent != null && ACTION_SHOW.equals(intent.getAction())) {
+            Trigger trigger = Trigger.valueOf(intent.getStringExtra(EXTRA_TRIGGER));
+            overlay.show(trigger, trigger == Trigger.NOTIFICATION ? prefs.remindCards() : prefs.cardsPerUnlock(), false, trigger == Trigger.MANUAL);
+        } else if (!prefs.enabled() && !overlay.showing()) {
+            stopSelf();
+        }
         return START_STICKY;
+    }
+
+    private void onClosed(Trigger trigger, ReviewOverlay.Outcome outcome) {
+        Callback c = callback;
+        callback = null;
+        if (c != null) c.closed(outcome);
+        // A reminder is cleared by doing its reviews (or by there being nothing left to do); the next one is then counted from now.
+        if (trigger == Trigger.NOTIFICATION && (outcome == ReviewOverlay.Outcome.DONE || outcome == ReviewOverlay.Outcome.NOTHING)) {
+            Reminder.clear(this);
+            Reminder.schedule(this);
+        }
+        Progress.refresh(this, null);
+        if (!new Prefs(this).enabled()) stopSelf();
+    }
+
+    /** Puts today's progress in the notification, where it also shows on the lock screen. */
+    void showProgress(Progress p) {
+        progress = p;
+        if (instance == this) getSystemService(NotificationManager.class).notify(1, notification());
+    }
+
+    private Notification notification() {
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder b = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+                .setContentIntent(open)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setOnlyAlertOnce(true)
+                .setOngoing(true);
+        Progress p = progress;
+        if (p == null) return b.setContentTitle("Anki Jail is on").build();
+        return b.setStyle(new Notification.DecoratedCustomViewStyle())
+                .setCustomContentView(p.views(this, R.layout.progress_notification, 0x33888888, false))
+                .setCustomBigContentView(p.views(this, R.layout.progress_notification, 0x33888888, true))
+                .build();
     }
 
     private void goForeground() {
         NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Anki Jail running", NotificationManager.IMPORTANCE_MIN));
-        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
-                .setContentTitle("Anki Jail is on")
-                .setContentIntent(open)
-                .setOngoing(true)
-                .build();
+        nm.deleteNotificationChannel("gate");   // the channel used before 0.6.0, too quiet to show on the lock screen
+        NotificationChannel channel = new NotificationChannel(CHANNEL, "Review progress", NotificationManager.IMPORTANCE_LOW);
+        channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        channel.setShowBadge(false);
+        nm.createNotificationChannel(channel);
+        Notification n = notification();
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         else startForeground(1, n);
     }
 
     @Override public void onDestroy() {
-        unregisterReceiver(unlock);
+        instance = null;
+        unregisterReceiver(events);
         overlay.release();
+        new Stats(this).activeAlive(System.currentTimeMillis());
         super.onDestroy();
     }
 

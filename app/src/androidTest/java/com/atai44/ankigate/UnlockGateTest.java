@@ -47,6 +47,12 @@ public class UnlockGateTest {
     private static final long GONE_TIMEOUT = 30_000;
     private static final long RENDER_TIMEOUT = 180_000;  // WebView renderer start-up under software emulation
 
+    static final int AUTOMATION_FLAGS = android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES;
+
+    static android.app.UiAutomation automation() {
+        return InstrumentationRegistry.getInstrumentation().getUiAutomation(AUTOMATION_FLAGS);
+    }
+
     private Context context;
     private ContentResolver cr;
     private UiDevice device;
@@ -55,12 +61,16 @@ public class UnlockGateTest {
     @Before public void setUp() throws Exception {
         context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         cr = context.getContentResolver();
+        // Leave other accessibility services running, so the app and website watcher can be tested.
+        androidx.test.uiautomator.Configurator.getInstance().setUiAutomationFlags(AUTOMATION_FLAGS);
         device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
         shell("pm grant " + PKG + " " + Anki.PERMISSION);
         shell("appops set " + PKG + " SYSTEM_ALERT_WINDOW allow");
         shell("settings put system screen_off_timeout 1800000");
         shell("locksettings set-disabled false");   // a swipe lock screen, like most phones
         prefs = new Prefs(context);
+        prefs.setRemindMinutes(0);
+        prefs.setTargets(Collections.emptyList());
         GateService.stop(context);
         device.pressHome();
     }
@@ -75,9 +85,11 @@ public class UnlockGateTest {
         long deck = deckWith("unlock", 2);
         enable(deck, 1);
         long before = totalReps(deck);
+        long counted = new Stats(context).answered(Trigger.UNLOCK);
 
         unlock();
         assertNotNull("card should cover the screen after unlock", device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
+        assertTrue("the card's deck is named", device.hasObject(By.textStartsWith("GateTest::unlock")));
         assertTrue("question text should render", device.wait(Until.hasObject(By.textContains("Question unlock")), RENDER_TIMEOUT));
         screenshot("1-question");
 
@@ -95,6 +107,7 @@ public class UnlockGateTest {
         assertTrue("overlay should close after the review", device.wait(Until.gone(By.text("Show answer")), GONE_TIMEOUT));
         assertTrue(device.wait(Until.gone(easeButton("Good")), GONE_TIMEOUT));
         assertEquals("AnkiDroid should have recorded exactly one review", before + 1, totalReps(deck));
+        assertEquals("and Anki Jail counts it as an unlock review", counted + 1, new Stats(context).answered(Trigger.UNLOCK));
     }
 
     @Test public void cardsPerUnlockAreAllRequired() throws Exception {
@@ -135,7 +148,7 @@ public class UnlockGateTest {
 
         unlock();
         assertNotNull(device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
-        BySelector skip = By.text(Pattern.compile("Hold \\d+s to skip"));
+        BySelector skip = By.text("Skip");
         device.findObject(skip).click();
         device.findObject(skip).longClick();
         device.findObject(skip).click(3_000);
@@ -175,13 +188,22 @@ public class UnlockGateTest {
         unlock();
         assertNotNull(device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
         device.waitForIdle();
-        Bitmap shot = InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();
+        Bitmap shot = automation().takeScreenshot();
         int w = shot.getWidth(), h = shot.getHeight();
         int paper = context.getColor(R.color.paper);
         assertColor("status bar area", paper, shot.getPixel(w / 2, 4));
-        assertColor("navigation bar area", paper, shot.getPixel(w * 3 / 8, h - 4));
+        // The answer buttons fill the bottom of the screen from edge to edge, with no gaps around them.
+        int button = 0xFF202124;
+        assertColor("navigation bar area", button, shot.getPixel(w * 3 / 8, h - 4));
+        assertColor("left edge of the button bar", button, shot.getPixel(2, h - 60));
+        assertColor("right edge of the button bar", button, shot.getPixel(w - 3, h - 60));
         device.findObject(By.text("Show answer")).click();
-        device.wait(Until.findObject(easeButton("Good")), 10_000).click();
+        device.wait(Until.findObject(easeButton("Good")), 10_000);
+        shot = automation().takeScreenshot();
+        assertColor("Again reaches the left edge", CardHtml.color("Again"), shot.getPixel(2, h - 4));
+        assertColor("Easy reaches the right edge", CardHtml.color("Easy"), shot.getPixel(w - 3, h - 4));
+        screenshot("buttons");
+        device.findObject(easeButton("Good")).click();
         assertTrue(device.wait(Until.gone(easeButton("Good")), GONE_TIMEOUT));
     }
 
@@ -243,7 +265,7 @@ public class UnlockGateTest {
         screenshot("open-1-ankidroid");
 
         enable(deck, 1);
-        GateService.showNow(context);
+        GateService.show(context, Trigger.MANUAL);
         assertNotNull(device.wait(Until.findObject(By.pkg(PKG).text("Show answer")), SHOW_TIMEOUT));
         device.findObject(By.pkg(PKG).text("Show answer")).click();
         device.wait(Until.findObject(easeButton("Good")), 10_000).click();
@@ -319,6 +341,111 @@ public class UnlockGateTest {
         prefs.setEnabled(false);
         unlock();
         assertNull(device.wait(Until.findObject(By.text("Show answer")), 20_000));
+    }
+
+    @Test public void reminderIsClearedByReviewingAndComesBackWhenDismissed() throws Exception {
+        long deck = deckWith("remind", 3);
+        enable(deck, 1);
+        prefs.setRemindMinutes(60);
+        prefs.setRemindCards(2);
+        shell("pm grant " + PKG + " android.permission.POST_NOTIFICATIONS");
+        android.app.NotificationManager nm = context.getSystemService(android.app.NotificationManager.class);
+        long before = totalReps(deck);
+
+        context.sendBroadcast(new android.content.Intent(context, Reminder.class).setAction("com.atai44.ankigate.REMIND"));
+        assertTrue("reminder is posted", waitForReminder(nm, true));
+
+        // Swiping it away (the system then sends its delete intent) brings it straight back.
+        nm.cancel(2);
+        context.sendBroadcast(new android.content.Intent(context, Reminder.class).setAction("com.atai44.ankigate.REMINDER_DISMISSED"));
+        assertTrue("reminder comes back after being dismissed", waitForReminder(nm, true));
+
+        // Tapping it opens a review of the chosen number of cards; finishing clears it.
+        context.startActivity(new android.content.Intent(context, ReviewActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        for (int i = 0; i < 2; i++) {
+            assertNotNull(device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
+            assertTrue("reminder stays until the reviews are done", waitForReminder(nm, true));
+            device.findObject(By.text("Show answer")).click();
+            device.wait(Until.findObject(easeButton("Good")), 10_000).click();
+            assertTrue(device.wait(Until.gone(easeButton("Good")), GONE_TIMEOUT));
+        }
+        assertTrue(device.wait(Until.gone(By.text("Show answer")), GONE_TIMEOUT));
+        assertEquals(before + 2, totalReps(deck));
+        assertTrue("reminder is cleared by the review", waitForReminder(nm, false));
+    }
+
+    private static boolean waitForReminder(android.app.NotificationManager nm, boolean present) throws Exception {
+        for (int i = 0; i < 40; i++) {
+            boolean found = false;
+            for (android.service.notification.StatusBarNotification n : nm.getActiveNotifications()) found |= n.getId() == 2;
+            if (found == present) return true;
+            Thread.sleep(500);
+        }
+        return false;
+    }
+
+    @Test public void chosenAppAsksForReviewsUntilDoneAndCanBeLeft() throws Exception {
+        long deck = deckWith("app", 2);
+        enable(deck, 1);
+        String settings = "com.android.settings";
+        prefs.setTargets(Collections.singletonList(new Prefs.Target(false, settings, "Settings", Prefs.Target.UNTIL_DONE)));
+        String before = watcherOn(true);
+        try {
+            long reps = totalReps(deck);
+            shell("am start -a android.settings.SETTINGS");
+            assertNotNull("opening the app asks for a review", device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
+            assertNotNull(device.findObject(By.text("Leave")));
+            device.findObject(By.text("Leave")).click();
+            assertTrue(device.wait(Until.gone(By.text("Show answer")), GONE_TIMEOUT));
+            assertTrue("Leave goes to the home screen", device.wait(Until.gone(By.pkg(settings).depth(0)), 20_000));
+            assertEquals(reps, totalReps(deck));
+
+            shell("am start -a android.settings.SETTINGS");
+            for (int i = 0; i < 2; i++) {   // until done: both due cards, though "cards per unlock" is 1
+                assertNotNull("coming back asks again", device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
+                device.findObject(By.text("Show answer")).click();
+                device.wait(Until.findObject(easeButton("Easy")), 10_000).click();
+                assertTrue(device.wait(Until.gone(easeButton("Easy")), GONE_TIMEOUT));
+            }
+            assertTrue(device.wait(Until.gone(By.text("Show answer")), GONE_TIMEOUT));
+            assertEquals(reps + 2, totalReps(deck));
+            assertNotNull("with nothing due the app can be used", device.wait(Until.findObject(By.pkg(settings).depth(0)), 20_000));
+        } finally {
+            shell("settings put secure enabled_accessibility_services '" + before + "'");
+            device.pressHome();
+        }
+    }
+
+    @Test public void everyTapModeAsksAfterATap() throws Exception {
+        long deck = deckWith("tap", 2);
+        enable(deck, 1);
+        String settings = "com.android.settings";
+        prefs.setTargets(Collections.singletonList(new Prefs.Target(false, settings, "Settings", Prefs.Target.EVERY_TAP)));
+        String before = watcherOn(true);
+        try {
+            shell("am start -a android.settings.SETTINGS");
+            assertNotNull(device.wait(Until.findObject(By.pkg(settings).depth(0)), 30_000));
+            assertNull("just opening it asks for nothing", device.wait(Until.findObject(By.text("Show answer")), 8_000));
+            device.click(device.getDisplayWidth() / 2, device.getDisplayHeight() / 2);
+            assertNotNull("a tap asks for a review", device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
+            device.findObject(By.text("Show answer")).click();
+            device.wait(Until.findObject(easeButton("Easy")), 10_000).click();
+            assertTrue(device.wait(Until.gone(easeButton("Easy")), GONE_TIMEOUT));
+            assertNull("answering isn't itself a tap that asks again", device.wait(Until.findObject(By.text("Show answer")), 8_000));
+        } finally {
+            shell("settings put secure enabled_accessibility_services '" + before + "'");
+            device.pressHome();
+        }
+    }
+
+    /** Switches the app/website watcher on; returns the previous setting so it can be put back. */
+    private String watcherOn(boolean on) throws Exception {
+        String before = android.provider.Settings.Secure.getString(cr, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        shell("settings put secure enabled_accessibility_services " + PKG + "/" + PKG + ".WatchService");
+        shell("settings put secure accessibility_enabled 1");
+        for (int i = 0; i < 40 && !WatchService.enabled(context); i++) Thread.sleep(250);
+        Thread.sleep(3_000);
+        return before == null ? "" : before;
     }
 
     // --- helpers ---
@@ -397,7 +524,7 @@ public class UnlockGateTest {
     private static void assertColor(String where, int expected, int actual) {
         int d = Math.abs(Color.red(expected) - Color.red(actual)) + Math.abs(Color.green(expected) - Color.green(actual))
                 + Math.abs(Color.blue(expected) - Color.blue(actual));
-        assertTrue(where + " should be the card background, was #" + Integer.toHexString(actual), d < 24);
+        assertTrue(where + " should be #" + Integer.toHexString(expected) + ", was #" + Integer.toHexString(actual), d < 24);
     }
 
     private long basicModel() {
@@ -428,7 +555,7 @@ public class UnlockGateTest {
     }
 
     private static void shell(String cmd) throws Exception {
-        ParcelFileDescriptor pfd = InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand(cmd);
+        ParcelFileDescriptor pfd = automation().executeShellCommand(cmd);
         try (InputStream in = new FileInputStream(pfd.getFileDescriptor())) {
             byte[] buf = new byte[1024];
             while (in.read(buf) != -1) { }

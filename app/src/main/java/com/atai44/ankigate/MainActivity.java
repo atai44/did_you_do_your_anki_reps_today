@@ -1,6 +1,13 @@
 package com.atai44.ankigate;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.appwidget.AppWidgetManager;
+import android.content.ComponentName;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.text.InputType;
+import android.widget.EditText;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -22,6 +29,9 @@ import java.util.List;
 /** Settings: grant what's needed, order the decks, turn the gate on or off. */
 public class MainActivity extends Activity {
     private static final int[] CARD_COUNTS = {1, 3, 5, 10};
+    private static final int[] REMIND_MINUTES = {0, 15, 30, 60, 120, 240};
+    private static final String[] REMIND_LABELS = {"Off", "Every 15 min", "Every 30 min", "Every hour", "Every 2 hours", "Every 4 hours"};
+    private static final int[] TARGET_MODES = {5, 15, 30, 60, Prefs.Target.EVERY_TAP, Prefs.Target.UNTIL_DONE};
     private Anki anki;
     private Prefs prefs;
     private LinearLayout root;
@@ -86,7 +96,7 @@ public class MainActivity extends Activity {
         label("Decks");
         deckPriority(decks);
         label("Cards per unlock");
-        countPicker();
+        picker(null, CARD_COUNTS, prefs.cardsPerUnlock(), prefs::setCardsPerUnlock);
         Switch times = new Switch(this);
         times.setText("Show intervals");
         times.setTextSize(16);
@@ -99,6 +109,10 @@ public class MainActivity extends Activity {
         boolean on = prefs.enabled();
         action(on ? "Turn off" : "Turn on", () -> {
             prefs.setEnabled(!on);
+            long now = System.currentTimeMillis();
+            if (on) new Stats(this).activeStop(now);
+            else new Stats(this).activeStart(now, now - android.os.SystemClock.elapsedRealtime());
+            Reminder.schedule(this);
             if (!on) {
                 if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 2);
                 GateService.start(this);
@@ -107,7 +121,136 @@ public class MainActivity extends Activity {
             }
             draw();
         });
-        action("Try it now", () -> GateService.showNow(this));
+        action("Try it now", () -> GateService.show(this, Trigger.MANUAL));
+
+        label("Reminders");
+        picker(REMIND_LABELS, REMIND_MINUTES, prefs.remindMinutes(), n -> { prefs.setRemindMinutes(n); Reminder.schedule(this); });
+        if (prefs.remindMinutes() > 0) {
+            label("Cards per reminder");
+            picker(null, CARD_COUNTS, prefs.remindCards(), prefs::setRemindCards);
+        }
+
+        label("Apps and websites");
+        targets();
+
+        if (!Media.hasAccess()) {
+            action("Allow pictures and audio", () -> open(
+                    new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())),
+                    new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)));
+        } else if (!Media.available()) {
+            text("Pictures and audio: this AnkiDroid keeps them where other apps can't read", 14).setTextColor(getColor(R.color.muted));
+        }
+        if (!Anki.refreshesAfterOutsideAnswers(anki.version())) {
+            action("Update AnkiDroid (" + anki.version() + " doesn't notice outside reviews)", () -> open(
+                    new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + Anki.PACKAGE)),
+                    new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ankidroid/Anki-Android/releases/latest"))));
+        }
+        if (Build.VERSION.SDK_INT >= 26 && getSystemService(AppWidgetManager.class).isRequestPinAppWidgetSupported()) {
+            action("Add home screen widget", () -> getSystemService(AppWidgetManager.class)
+                    .requestPinAppWidget(new ComponentName(this, ProgressWidget.class), null, null));
+        }
+
+        label("Stats");
+        stats();
+        Progress.refresh(this, null);
+    }
+
+    private void stats() {
+        Stats stats = new Stats(this);
+        long now = System.currentTimeMillis();
+        text("On for " + Stats.duration(stats.activeMillis(now)), 16);
+        StringBuilder by = new StringBuilder();
+        for (Trigger t : Trigger.values()) {
+            if (stats.answered(t) == 0) continue;
+            by.append(by.length() == 0 ? "  (" : ", ").append(t.label).append(' ').append(stats.answered(t));
+        }
+        text(stats.answered() + " cards" + (by.length() == 0 ? "" : by + ")"), 16);
+        java.text.DateFormat time = android.text.format.DateFormat.getTimeFormat(this);
+        long today = stats.completedToday(now);
+        if (today != 0) text("Finished today at " + time.format(new java.util.Date(today)), 16);
+        long usual = stats.averageCompletionOffset(7);
+        if (usual >= 0) text("Usually finished by " + time.format(new java.util.Date(Stats.dayStart(now) + usual)), 16);
+    }
+
+    /** The apps and sites that cost reviews, each removable, then buttons to add more. */
+    private void targets() {
+        List<Prefs.Target> list = prefs.targets();
+        for (int i = 0; i < list.size(); i++) {
+            int at = i;
+            Prefs.Target t = list.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView name = new TextView(this);
+            name.setText(t.label + ": " + t.modeLabel());
+            name.setTextSize(16);
+            name.setTextColor(getColor(R.color.ink));
+            row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(small("✕", "Remove", true, () -> { list.remove(at); prefs.setTargets(list); draw(); }));
+            root.addView(row);
+        }
+        if (!list.isEmpty() && !WatchService.enabled(this)) {
+            action("Allow Anki Jail to see the open app", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        }
+        LinearLayout row = new LinearLayout(this);
+        Button app = new Button(this);
+        app.setAllCaps(false);
+        app.setText("Add app");
+        app.setOnClickListener(v -> pickApp());
+        row.addView(app, new LinearLayout.LayoutParams(0, -2, 1));
+        Button site = new Button(this);
+        site.setAllCaps(false);
+        site.setText("Add website");
+        site.setOnClickListener(v -> pickSite());
+        row.addView(site, new LinearLayout.LayoutParams(0, -2, 1));
+        root.addView(row);
+    }
+
+    private void pickApp() {
+        PackageManager pm = getPackageManager();
+        List<ResolveInfo> apps = pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+        ArrayList<String[]> choices = new ArrayList<>();   // {label, package}
+        for (ResolveInfo r : apps) {
+            String pkg = r.activityInfo.packageName;
+            if (pkg.equals(getPackageName()) || pkg.equals(Anki.PACKAGE)) continue;
+            choices.add(new String[] {r.loadLabel(pm).toString(), pkg});
+        }
+        choices.sort((a, b) -> a[0].compareToIgnoreCase(b[0]));
+        String[] labels = new String[choices.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = choices.get(i)[0];
+        new AlertDialog.Builder(this).setTitle("App")
+                .setItems(labels, (d, which) -> pickMode(false, choices.get(which)[1], choices.get(which)[0]))
+                .show();
+    }
+
+    private void pickSite() {
+        EditText input = new EditText(this);
+        input.setHint("youtube.com");
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setSingleLine(true);
+        new AlertDialog.Builder(this).setTitle("Website").setView(input)
+                .setPositiveButton("Next", (d, w) -> {
+                    String domain = WatchService.domain(input.getText().toString());
+                    if (!domain.isEmpty()) pickMode(true, domain, domain);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void pickMode(boolean site, String id, String label) {
+        String[] labels = new String[TARGET_MODES.length];
+        for (int i = 0; i < labels.length; i++) {
+            String m = new Prefs.Target(site, id, label, TARGET_MODES[i]).modeLabel();
+            labels[i] = "Review " + m;
+        }
+        new AlertDialog.Builder(this).setTitle(label)
+                .setItems(labels, (d, which) -> {
+                    List<Prefs.Target> list = prefs.targets();
+                    list.removeIf(t -> t.site == site && t.id.equals(id));
+                    list.add(new Prefs.Target(site, id, label, TARGET_MODES[which]));
+                    prefs.setTargets(list);
+                    draw();
+                })
+                .show();
     }
 
     /** Decks in priority order, each with up / down / remove, then a picker to add another. */
@@ -169,14 +312,21 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    private void countPicker() {
-        ArrayList<String> labels = new ArrayList<>();
-        for (int n : CARD_COUNTS) labels.add(Integer.toString(n));
+    /** A drop-down of numbers (shown through {@code labels} if given) that saves the chosen one. */
+    private void picker(String[] labels, int[] values, int current, java.util.function.IntConsumer save) {
+        ArrayList<String> shown = new ArrayList<>();
+        for (int i = 0; i < values.length; i++) shown.add(labels == null ? Integer.toString(values[i]) : labels[i]);
         Spinner s = new Spinner(this);
-        s.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, labels));
-        for (int i = 0; i < CARD_COUNTS.length; i++) if (CARD_COUNTS[i] == prefs.cardsPerUnlock()) s.setSelection(i);
+        s.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, shown));
+        int[] chosen = {values[0]};   // a spinner starts on its first entry
+        for (int i = 0; i < values.length; i++) if (values[i] == current) { s.setSelection(i); chosen[0] = current; }
         s.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { prefs.setCardsPerUnlock(CARD_COUNTS[pos]); }
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                if (values[pos] == chosen[0]) return;
+                chosen[0] = values[pos];
+                save.accept(values[pos]);
+                if (labels != null) draw();   // choosing one of these changes what else is shown
+            }
             @Override public void onNothingSelected(AdapterView<?> p) { }
         });
         root.addView(s);
@@ -186,6 +336,8 @@ public class MainActivity extends Activity {
     private void disableIfOn() {
         if (prefs.enabled()) {
             prefs.setEnabled(false);
+            new Stats(this).activeStop(System.currentTimeMillis());
+            Reminder.schedule(this);
             GateService.stop(this);
         }
     }

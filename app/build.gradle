@@ -7,10 +7,12 @@ android {
         applicationId 'com.atai44.ankigate'
         minSdk 26
         targetSdk 35
-        versionCode 10
-        versionName '0.5.0'
+        versionCode 11
+        versionName '0.6.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
+    // Lets plain unit tests load classes that only mention Android types.
+    testOptions { unitTests.returnDefaultValues = true }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
