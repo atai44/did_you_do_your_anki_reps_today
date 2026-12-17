@@ -149,6 +149,7 @@ public class GateService extends Service {
         Notification.Builder b = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
                 .setContentIntent(open)
+                .setGroup("progress")   // its own group, or Android bundles it with the reminder and a tap on the bundle opens settings
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setOnlyAlertOnce(true)
                 .setOngoing(true);

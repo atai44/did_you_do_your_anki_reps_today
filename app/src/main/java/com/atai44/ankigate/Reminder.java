@@ -61,6 +61,7 @@ public class Reminder extends BroadcastReceiver {
                 .setContentTitle(cards == 1 ? "Time for a review" : "Time for " + cards + " reviews")
                 .setContentText(p.title(context))
                 .setContentIntent(review)
+                .setGroup("reminder")
                 .setDeleteIntent(intent(context, DISMISSED))
                 .setAutoCancel(false)
                 .build());
