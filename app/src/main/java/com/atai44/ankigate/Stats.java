@@ -68,7 +68,7 @@ final class Stats {
     }
 
     /** Cards answered before per-day counts were kept. */
-    long beforeDaily() { return p.getLong("before_daily", 0); }
+    long beforeDaily() { return p.getLong("before_daily", p.getString("daily", "").isEmpty() ? answered() : 0); }
 
     long answered() { return p.getLong("answered", 0); }
     long answered(Trigger trigger) { return p.getLong("answered_" + trigger.name(), 0); }

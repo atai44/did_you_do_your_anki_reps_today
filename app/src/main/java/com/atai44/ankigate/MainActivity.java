@@ -68,7 +68,7 @@ public class MainActivity extends Activity {
         setContentView(scroll);
         scroll.post(() -> scroll.scrollTo(0, scrolled));
 
-        text("Anki Jail", 30).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        text("Anki Jail", 26);
 
         // Each step returns early so only the next thing to do is shown.
         if (!anki.installed()) {
@@ -115,31 +115,16 @@ public class MainActivity extends Activity {
         turnOffLog();
 
         // Last, below the log of earlier reasons, so turning it off means scrolling past them.
-        Button power;
         if (prefs.enabled()) {
-            power = action("Turn off", () -> askWhy("Turn off", reason -> {
+            action("Turn off", () -> askWhy("Turn off", reason -> {
                 new Stats(this).recordTurnOff(System.currentTimeMillis(), "Turned off: " + reason);
                 setEnabled(false);
             }));
-            outline(power, getColor(R.color.danger));
-        } else {
-            power = action("Turn on", () -> setEnabled(true));
-            android.graphics.drawable.GradientDrawable fill = new android.graphics.drawable.GradientDrawable();
-            fill.setCornerRadius(dp(8));
-            fill.setColor(getColor(R.color.accent));
-            power.setBackground(fill);
-            power.setTextColor(getColor(R.color.paper));
+            // Android may have stopped the service while nothing was due; opening the app brings it back.
+            if (GateService.instance == null) GateService.start(this);
         }
-        ((LinearLayout.LayoutParams) power.getLayoutParams()).topMargin = dp(24);
+        else action("Turn on", () -> setEnabled(true));
         Progress.refresh(this, null);
-    }
-
-    private void outline(Button b, int color) {
-        android.graphics.drawable.GradientDrawable edge = new android.graphics.drawable.GradientDrawable();
-        edge.setCornerRadius(dp(8));
-        edge.setStroke(dp(1), color);
-        b.setBackground(edge);
-        b.setTextColor(color);
     }
 
     @Override protected void onPause() {
@@ -188,10 +173,7 @@ public class MainActivity extends Activity {
         header("Turned off or removed");
         java.text.DateFormat when = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT);
         for (int i = log.size() - 1; i >= 0; i--) {   // newest first
-            TextView at = text(when.format(new java.util.Date(Long.parseLong(log.get(i)[0]))), 12);
-            at.setTextColor(getColor(R.color.muted));
-            at.setPadding(0, dp(10), 0, 0);
-            text(log.get(i)[1], 15).setPadding(0, 0, 0, dp(4));
+            text(when.format(new java.util.Date(Long.parseLong(log.get(i)[0]))) + "\n" + log.get(i)[1], 16);
         }
     }
 
@@ -339,29 +321,20 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** A section title on a band across the whole screen, with the section's buttons on the same line. */
+    /** A section title, with the section's buttons on the same line. */
     private void header(String name, View... buttons) {
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setBackgroundColor(getColor(R.color.band));
-        head.setPadding(dp(PAD), 0, dp(PAD) - dp(12), 0);
-        head.setMinimumHeight(dp(44));
+        head.setMinimumHeight(dp(48));
         TextView title = new TextView(this);
         title.setText(name);
-        title.setTextSize(16);
+        title.setTextSize(20);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         title.setTextColor(getColor(R.color.ink));
         head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        for (View b : buttons) {
-            if (b instanceof Button && ((Button) b).getTypeface() != android.graphics.Typeface.DEFAULT_BOLD && b.isEnabled()
-                    && ((Button) b).getText().toString().startsWith("+")) {
-                ((Button) b).setTextColor(getColor(R.color.accent));
-                ((Button) b).setAllCaps(false);
-            }
-            head.addView(b);
-        }
+        for (View b : buttons) head.addView(b);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.setMargins(-dp(PAD), dp(16), -dp(PAD), dp(4));
+        lp.topMargin = dp(12);
         root.addView(head, lp);
     }
 
