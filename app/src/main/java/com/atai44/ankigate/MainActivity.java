@@ -129,7 +129,7 @@ public class MainActivity extends Activity {
 
         // Last, below the log of earlier reasons, so turning it off means scrolling past them.
         if (prefs.enabled()) {
-            action("Turn off", () -> askWhy("Why are you turning off Anki Jail?", "Turn off", reason -> {
+            action("Turn off", () -> askWhy("Turn off", reason -> {
                 new Stats(this).recordTurnOff(System.currentTimeMillis(), "Turned off: " + reason);
                 setEnabled(false);
             }));
@@ -154,13 +154,13 @@ public class MainActivity extends Activity {
     }
 
     /** Turning off, or removing an app or website, needs a typed reason, which is kept and shown above the Turn off button from then on. */
-    private void askWhy(String title, String confirmLabel, java.util.function.Consumer<String> then) {
+    private void askWhy(String confirmLabel, java.util.function.Consumer<String> then) {
         EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         FrameLayout box = new FrameLayout(this);
         box.setPadding(dp(24), dp(8), dp(24), 0);
         box.addView(input);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(box)
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Why?").setView(box)
                 .setPositiveButton(confirmLabel, (d, w) -> then.accept(input.getText().toString().trim()))
                 .setNegativeButton("Cancel", null)
                 .show();
@@ -247,7 +247,7 @@ public class MainActivity extends Activity {
             name.setPadding(0, dp(6), 0, dp(6));
             name.setOnClickListener(v -> editRule(t));   // tap a rule to change it
             row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-            row.addView(small("✕", "Remove", true, () -> askWhy("Why are you removing " + t.label + "?", "Remove", reason -> {
+            row.addView(small("✕", "Remove", true, () -> askWhy("Remove", reason -> {
                 new Stats(this).recordTurnOff(System.currentTimeMillis(), "Removed " + t.label + " (" + t.modeLabel() + "): " + reason);
                 list.remove(at);
                 prefs.setTargets(list);

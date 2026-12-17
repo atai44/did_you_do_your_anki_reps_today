@@ -117,7 +117,7 @@ final class Progress {
         return minutes < 60 ? minutes + " min" : minutes / 60 + " h " + minutes % 60 + " min";
     }
 
-    /** "● Deck 12   ● Other 3", each dot in its deck's colour. */
+    /** "● Deck   ● Other", each dot in its deck's colour. */
     CharSequence legend() {
         SpannableStringBuilder out = new SpannableStringBuilder();
         for (int i = 0; i < names.size(); i++) {
@@ -125,7 +125,7 @@ final class Progress {
             int at = out.length();
             out.append("●");
             out.setSpan(new ForegroundColorSpan(COLORS[i % COLORS.length]), at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            out.append(' ').append(names.get(i)).append(' ').append(Integer.toString(remaining.get(i)));
+            out.append(' ').append(names.get(i));
         }
         return out;
     }
