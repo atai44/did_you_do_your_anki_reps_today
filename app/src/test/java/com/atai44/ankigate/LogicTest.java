@@ -39,10 +39,12 @@ public class LogicTest {
         assertEquals(0, Progress.behind(1.0, 1.3), 0.0001);
     }
 
-    @Test public void backgroundGoesFromWhiteToRed() {
-        assertEquals(0xFFFFFFFF, Progress.background(0));
-        assertEquals(0xFFE53935, Progress.background(1));
-        assertEquals(0xFFF29C9A, Progress.background(0.5));
+    @Test public void backgroundGoesFromWhiteOrGreyToRed() {
+        assertEquals(0xFFFFFFFF, Progress.background(0, false));
+        assertEquals(0xFFE53935, Progress.background(1, false));
+        assertEquals(0xFFF29C9A, Progress.background(0.5, false));
+        assertEquals(0xFF3C4043, Progress.background(0, true));
+        assertEquals(0xFFC62828, Progress.background(1, true));
     }
 
     @Test public void barFillsWithEachDecksDoneCards() {

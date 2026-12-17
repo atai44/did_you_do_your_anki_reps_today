@@ -27,7 +27,7 @@ final class Progress {
     static final int[] COLORS = {0xFF1E88E5, 0xFFF9A825, 0xFF8E24AA, 0xFF00897B, 0xFF3949AB, 0xFF6D4C41};
     /** Being this far behind (as a share of the day's reviews) makes the widget fully red. */
     private static final double FULLY_BEHIND = 0.5;
-    private static final int ON_PACE = 0xFFFFFFFF, BEHIND = 0xFFE53935;
+    private static final int ON_PACE = 0xFFFFFFFF, ON_PACE_DARK = 0xFF3C4043, BEHIND = 0xFFE53935, BEHIND_DARK = 0xFFC62828;
     /** By this long after the Anki day starts, everything is expected to be done. */
     private static final long EXPECTED_DAY_MS = 20 * 60 * 60 * 1000L;
     private static final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -93,11 +93,12 @@ final class Progress {
         return Math.min(1, Math.max(0, (expected - doneFraction) / FULLY_BEHIND));
     }
 
-    /** The widget's background: white when on pace, shading to red the further behind. */
-    static int background(double behind) {
+    /** The widget's background: white (grey when the phone is in dark mode) when on pace, shading to red the further behind. */
+    static int background(double behind, boolean dark) {
+        int start = dark ? ON_PACE_DARK : ON_PACE, end = dark ? BEHIND_DARK : BEHIND;
         int out = 0xFF000000;
         for (int shift = 16; shift >= 0; shift -= 8) {
-            int from = (ON_PACE >> shift) & 0xFF, to = (BEHIND >> shift) & 0xFF;
+            int from = (start >> shift) & 0xFF, to = (end >> shift) & 0xFF;
             out |= (int) Math.round(from + (to - from) * behind) << shift;
         }
         return out;
@@ -194,6 +195,8 @@ final class Progress {
         Intent open = context.getPackageManager().getLaunchIntentForPackage(Anki.PACKAGE);
         if (open == null) open = new Intent(context, MainActivity.class);
         PendingIntent click = PendingIntent.getActivity(context, 2, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        boolean dark = (context.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         for (int id : ids) {
             RemoteViews v;
             if (p == null) {
@@ -202,8 +205,10 @@ final class Progress {
                 v.setViewVisibility(R.id.bar, View.GONE);
                 v.setViewVisibility(R.id.legend, View.GONE);
             } else {
-                v = p.views(context, R.layout.progress_widget, 0x26000000, true);
-                v.setInt(R.id.background, "setColorFilter", background(p.behind(System.currentTimeMillis())));
+                v = p.views(context, R.layout.progress_widget, dark ? 0x33FFFFFF : 0x26000000, true);
+                v.setInt(R.id.background, "setColorFilter", background(p.behind(System.currentTimeMillis()), dark));
+                v.setTextColor(R.id.title, dark ? 0xFFFFFFFF : 0xFF202124);
+                v.setTextColor(R.id.legend, dark ? 0xFFFFFFFF : 0xFF202124);
             }
             v.setOnClickPendingIntent(R.id.root, click);
             manager.updateAppWidget(id, v);

@@ -129,7 +129,7 @@ public class MainActivity extends Activity {
 
         // Last, below the log of earlier reasons, so turning it off means scrolling past them.
         if (prefs.enabled()) {
-            action("Turn off", () -> askWhy("Turn off", "Why are you turning it off?", reason -> {
+            action("Turn off", () -> askWhy("Why are you turning off Anki Jail?", "Turn off", reason -> {
                 new Stats(this).recordTurnOff(System.currentTimeMillis(), "Turned off: " + reason);
                 setEnabled(false);
             }));
@@ -154,15 +154,14 @@ public class MainActivity extends Activity {
     }
 
     /** Turning off, or removing an app or website, needs a typed reason, which is kept and shown above the Turn off button from then on. */
-    private void askWhy(String title, String hint, java.util.function.Consumer<String> then) {
+    private void askWhy(String title, String confirmLabel, java.util.function.Consumer<String> then) {
         EditText input = new EditText(this);
-        input.setHint(hint);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         FrameLayout box = new FrameLayout(this);
         box.setPadding(dp(24), dp(8), dp(24), 0);
         box.addView(input);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(box)
-                .setPositiveButton(title, (d, w) -> then.accept(input.getText().toString().trim()))
+                .setPositiveButton(confirmLabel, (d, w) -> then.accept(input.getText().toString().trim()))
                 .setNegativeButton("Cancel", null)
                 .show();
         Button confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
@@ -248,7 +247,7 @@ public class MainActivity extends Activity {
             name.setPadding(0, dp(6), 0, dp(6));
             name.setOnClickListener(v -> editRule(t));   // tap a rule to change it
             row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-            row.addView(small("✕", "Remove", true, () -> askWhy("Remove " + t.label, "Why are you removing it?", reason -> {
+            row.addView(small("✕", "Remove", true, () -> askWhy("Why are you removing " + t.label + "?", "Remove", reason -> {
                 new Stats(this).recordTurnOff(System.currentTimeMillis(), "Removed " + t.label + " (" + t.modeLabel() + "): " + reason);
                 list.remove(at);
                 prefs.setTargets(list);
@@ -257,12 +256,10 @@ public class MainActivity extends Activity {
             root.addView(row);
         }
         if (!list.isEmpty() && !WatchService.enabled(this)) {
-            action("Allow Anki Jail to see the open app", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-            // Android blocks this switch for apps installed from a file until it's allowed on the app's info page,
-            // and only offers that after the block has been shown once.
+            action("Allow blocking", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+            // Android blocks this switch for apps installed from a file until it's allowed on the app's info page.
             text("If Android says \"Restricted setting\": close that message, then open the phone's Settings > Apps > Anki Jail, "
-                    + "tap ⋮ at the top right and choose \"Allow restricted settings\". The ⋮ only appears after you've seen the "
-                    + "message, and not when the page is opened from another app. Then come back and tap the button again.", 14)
+                    + "tap ⋮ at the top right and choose \"Allow restricted settings\".", 14)
                     .setTextColor(getColor(R.color.muted));
         }
         LinearLayout row = new LinearLayout(this);
