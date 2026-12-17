@@ -3,6 +3,8 @@ package com.atai44.ankigate;
 import android.accessibilityservice.AccessibilityService;
 import android.content.ComponentName;
 import android.content.Context;
+import android.net.Uri;
+import android.content.Intent;
 import android.graphics.PixelFormat;
 import android.os.Handler;
 import android.os.Looper;
@@ -186,33 +188,33 @@ public class WatchService extends AccessibilityService {
         if (!asked && t.mode != Prefs.Target.EVERY_TAP) main.postDelayed(check, RETRY_MS);
     }
 
-    /** Gets out of the app (Home), or off the site (Back until no listed site is showing, then Home if one still is). */
+    /** Gets out of the app (Home), or off the site (a new blank tab in the same browser; the page stays in its own tab). */
     private void leave(Prefs.Target t) {
         if (!t.site) {
             performGlobalAction(GLOBAL_ACTION_HOME);
             return;
         }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("about:blank"))
+                    .setPackage(foreground)
+                    .putExtra("create_new_tab", true)   // Browser.EXTRA_CREATE_NEW_TAB
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (RuntimeException e) {
+            performGlobalAction(GLOBAL_ACTION_HOME);
+        }
+        // Give the browser a moment to switch tabs before looking again.
         leaving = true;
-        int[] tries = {0};
-        main.postDelayed(new Runnable() {
-            @Override public void run() {
-                look();
-                // Back may land on another listed site; keep going until none of them is showing.
-                Prefs.Target on = match();
-                if (on == null || !on.site) {
-                    leaving = false;
-                    check();
-                } else if (tries[0]++ < 6) {
-                    performGlobalAction(GLOBAL_ACTION_BACK);
-                    main.postDelayed(this, 700);
-                } else {
-                    leaving = false;
-                    active = on;
-                    pass = true;   // Home leaves the tab open; don't trap the user in a loop on the way out
-                    performGlobalAction(GLOBAL_ACTION_HOME);
-                }
+        main.postDelayed(() -> {
+            leaving = false;
+            look();
+            Prefs.Target on = match();
+            if (on != null && on.site) {   // the browser didn't open a tab: go Home, and don't ask again on the way out
+                active = on;
+                pass = true;
+                performGlobalAction(GLOBAL_ACTION_HOME);
             }
-        }, 300);
+            check();
+        }, 1500);
     }
 
     /**
