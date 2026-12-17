@@ -23,9 +23,11 @@ import java.util.concurrent.Executors;
 
 /** Today's reviews, deck by deck: what's left, what's done, and how that is shown in the notification and the widget. */
 final class Progress {
-    /** One colour per deck, in the order the decks are listed. */
-    static final int[] COLORS = {0xFF4FC3F7, 0xFFFFB74D, 0xFFBA68C8, 0xFF4DB6AC, 0xFFF06292, 0xFFDCE775};
-    static final int NEUTRAL = 0, AHEAD = 1, BEHIND = 2, FAR_BEHIND = 3;
+    /** One colour per deck, in the order the decks are listed. No reds: the widget's background turns red. */
+    static final int[] COLORS = {0xFF1E88E5, 0xFFF9A825, 0xFF8E24AA, 0xFF00897B, 0xFF3949AB, 0xFF6D4C41};
+    /** Being this far behind (as a share of the day's reviews) makes the widget fully red. */
+    private static final double FULLY_BEHIND = 0.5;
+    private static final int ON_PACE = 0xFFFFFFFF, BEHIND = 0xFFE53935;
     /** By this long after the Anki day starts, everything is expected to be done. */
     private static final long EXPECTED_DAY_MS = 20 * 60 * 60 * 1000L;
     private static final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -76,18 +78,29 @@ final class Progress {
         }
     }
 
-    /** How far through today's reviews compared with how far through the day it is. */
-    int pace(long now) {
+    /**
+     * How far behind today's reviews are, 0 (on pace, ahead, or unknown) to 1: the share of
+     * the day's cards that should be done by now but isn't, with FULLY_BEHIND counting as 1.
+     */
+    double behind(long now) {
         int left = remaining(), did = done();
-        if (left == 0) return did == 0 ? NEUTRAL : AHEAD;
-        if (did < 0) return NEUTRAL;
-        return pace(did / (double) (did + left), (now - Stats.dayStart(now)) / (double) EXPECTED_DAY_MS);
+        if (left == 0 || did < 0) return 0;
+        return behind(did / (double) (did + left), (now - Stats.dayStart(now)) / (double) EXPECTED_DAY_MS);
     }
 
-    static int pace(double doneFraction, double dayFraction) {
+    static double behind(double doneFraction, double dayFraction) {
         double expected = Math.min(1, dayFraction);
-        if (doneFraction >= expected) return AHEAD;
-        return doneFraction >= expected - 0.25 ? BEHIND : FAR_BEHIND;
+        return Math.min(1, Math.max(0, (expected - doneFraction) / FULLY_BEHIND));
+    }
+
+    /** The widget's background: white when on pace, shading to red the further behind. */
+    static int background(double behind) {
+        int out = 0xFF000000;
+        for (int shift = 16; shift >= 0; shift -= 8) {
+            int from = (ON_PACE >> shift) & 0xFF, to = (BEHIND >> shift) & 0xFF;
+            out |= (int) Math.round(from + (to - from) * behind) << shift;
+        }
+        return out;
     }
 
     String title(Context context) {
@@ -116,21 +129,20 @@ final class Progress {
         return out;
     }
 
-    /** Segment widths for the bar: first what's done in each deck, then what's left in each. Fractions of the whole. */
+    /** How much of the bar each deck has filled: its cards done today as a fraction of all of today's cards. */
     float[] segments() {
         int n = names.size();
         float total = 0;
-        float[] out = new float[2 * n];
+        float[] out = new float[n];
         for (int i = 0; i < n; i++) {
             out[i] = Math.max(0, done.get(i));
-            out[n + i] = remaining.get(i);
-            total += out[i] + out[n + i];
+            total += out[i] + remaining.get(i);
         }
-        for (int i = 0; i < out.length; i++) out[i] = total == 0 ? 0 : out[i] / total;
+        for (int i = 0; i < n; i++) out[i] = total == 0 ? 0 : out[i] / total;
         return out;
     }
 
-    /** The bar: done cards faded on the left, cards still to do in full colour on the right. */
+    /** The bar: empty at the start of the day, filling from the left with each deck's colour as its cards get done. */
     Bitmap bar(int width, int height, int track) {
         Bitmap b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
@@ -140,11 +152,9 @@ final class Progress {
         c.drawColor(track);
         Paint paint = new Paint();
         float[] seg = segments();
-        int n = names.size();
         float x = 0;
         for (int i = 0; i < seg.length; i++) {
-            int color = COLORS[(i % n) % COLORS.length];
-            paint.setColor(i < n ? (color & 0x00FFFFFF) | 0x59000000 : color);
+            paint.setColor(COLORS[i % COLORS.length]);
             float w = seg[i] * width;
             c.drawRect(x, 0, x + w, height, paint);
             x += w;
@@ -192,9 +202,8 @@ final class Progress {
                 v.setViewVisibility(R.id.bar, View.GONE);
                 v.setViewVisibility(R.id.legend, View.GONE);
             } else {
-                v = p.views(context, R.layout.progress_widget, 0x33FFFFFF, true);
-                int[] backgrounds = {R.drawable.widget_neutral, R.drawable.widget_green, R.drawable.widget_amber, R.drawable.widget_red};
-                v.setInt(R.id.root, "setBackgroundResource", backgrounds[p.pace(System.currentTimeMillis())]);
+                v = p.views(context, R.layout.progress_widget, 0x26000000, true);
+                v.setInt(R.id.background, "setColorFilter", background(p.behind(System.currentTimeMillis())));
             }
             v.setOnClickPendingIntent(R.id.root, click);
             manager.updateAppWidget(id, v);

@@ -30,21 +30,31 @@ public class LogicTest {
         assertEquals("", WatchService.domain("youtube"));
     }
 
-    @Test public void paceComparesReviewsDoneWithTimeOfDay() {
-        assertEquals(Progress.AHEAD, Progress.pace(0.5, 0.5));
-        assertEquals(Progress.BEHIND, Progress.pace(0.3, 0.5));
-        assertEquals(Progress.FAR_BEHIND, Progress.pace(0.1, 0.5));
-        assertEquals(Progress.FAR_BEHIND, Progress.pace(0.7, 1.3));
-        assertEquals(Progress.AHEAD, Progress.pace(1.0, 1.3));
+    @Test public void behindComparesReviewsDoneWithTimeOfDay() {
+        assertEquals(0, Progress.behind(0.5, 0.5), 0.0001);
+        assertEquals(0, Progress.behind(0.9, 0.5), 0.0001);
+        assertEquals(0.4, Progress.behind(0.3, 0.5), 0.0001);
+        assertEquals(1, Progress.behind(0.0, 0.5), 0.0001);
+        assertEquals(0.6, Progress.behind(0.7, 1.3), 0.0001);   // past the end of the day, everything is expected
+        assertEquals(0, Progress.behind(1.0, 1.3), 0.0001);
     }
 
-    @Test public void barShowsDoneThenLeftPerDeck() {
+    @Test public void backgroundGoesFromWhiteToRed() {
+        assertEquals(0xFFFFFFFF, Progress.background(0));
+        assertEquals(0xFFE53935, Progress.background(1));
+        assertEquals(0xFFF29C9A, Progress.background(0.5));
+    }
+
+    @Test public void barFillsWithEachDecksDoneCards() {
         Progress p = new Progress();
         p.names.add("a"); p.remaining.add(3); p.done.add(1);
         p.names.add("b"); p.remaining.add(4); p.done.add(-1);   // unknown counts as none done
-        assertArrayEquals(new float[] {0.125f, 0f, 0.375f, 0.5f}, p.segments(), 0.0001f);
+        assertArrayEquals(new float[] {0.125f, 0f}, p.segments(), 0.0001f);
         assertEquals(7, p.remaining());
         assertEquals(-1, p.done());
+        p.done.set(1, 0);
+        p.remaining.set(0, 0); p.remaining.set(1, 0);
+        assertArrayEquals("all done: the bar is full", new float[] {1f, 0f}, p.segments(), 0.0001f);
     }
 
     @Test public void timeEstimates() {
