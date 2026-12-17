@@ -225,6 +225,48 @@ public class UnlockGateTest {
         assertTrue(device.wait(Until.gone(easeButton("Good")), GONE_TIMEOUT));
     }
 
+    /**
+     * AnkiDroid left open on a card while Anki Jail answers that same card: going back to
+     * AnkiDroid must move on to the next card, and answering there must be recorded.
+     */
+    @Test public void ankiDroidLeftOpenOnTheSameCardStillWorks() throws Exception {
+        long deck = deckWith("open", 3);
+        ContentValues sel = new ContentValues();
+        sel.put("deck_id", deck);
+        assertEquals(1, cr.update(Uri.withAppendedPath(BASE, "selected_deck"), sel, null, null));
+        device.wakeUp();
+        shell("wm dismiss-keyguard");
+        Thread.sleep(2_000);
+        context.startActivity(new android.content.Intent().setClassName("com.ichi2.anki", "com.ichi2.anki.Reviewer")
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        assertNotNull("AnkiDroid reviewer open", device.wait(Until.findObject(By.pkg("com.ichi2.anki").text(Pattern.compile("(?i)show answer"))), SHOW_TIMEOUT));
+        screenshot("open-1-ankidroid");
+
+        enable(deck, 1);
+        GateService.showNow(context);
+        assertNotNull(device.wait(Until.findObject(By.pkg(PKG).text("Show answer")), SHOW_TIMEOUT));
+        device.findObject(By.pkg(PKG).text("Show answer")).click();
+        device.wait(Until.findObject(easeButton("Good")), 10_000).click();
+        assertTrue(device.wait(Until.gone(By.pkg(PKG).text(Pattern.compile("Good.*", Pattern.DOTALL))), GONE_TIMEOUT));
+        assertEquals("Anki Jail answered the first card", 1, totalReps(deck));
+
+        // Back to AnkiDroid, which was showing that same card.
+        context.startActivity(context.getPackageManager().getLaunchIntentForPackage("com.ichi2.anki")
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        UiObject2 show = device.wait(Until.findObject(By.pkg("com.ichi2.anki").text(Pattern.compile("(?i)show answer"))), SHOW_TIMEOUT);
+        assertNotNull(show);
+        Thread.sleep(5_000);
+        screenshot("open-2-back");
+        device.findObject(By.pkg("com.ichi2.anki").text(Pattern.compile("(?i)show answer"))).click();
+        UiObject2 good = device.wait(Until.findObject(By.pkg("com.ichi2.anki").text(Pattern.compile("(?i)good.*", Pattern.DOTALL))), 30_000);
+        assertNotNull(good);
+        good.click();
+        Thread.sleep(8_000);
+        screenshot("open-3-answered");
+        device.dumpWindowHierarchy(new File(context.getExternalFilesDir("screens"), "open-3.xml"));
+        assertEquals("AnkiDroid recorded its answer too", 2, totalReps(deck));
+    }
+
     @Test public void worksWithNoLockScreen() throws Exception {
         long deck = deckWith("nolock", 1);
         enable(deck, 1);
