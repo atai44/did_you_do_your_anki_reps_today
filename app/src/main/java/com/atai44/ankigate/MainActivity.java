@@ -220,10 +220,14 @@ public class MainActivity extends Activity {
         List<Prefs.Target> list = prefs.targets();
         header("Rules", small("+ App", "Add app", true, this::pickApp), small("+ Website", "Add website", true, this::pickSite));
         int unlock = prefs.cardsPerUnlock();
-        rule(glyph(android.R.drawable.ic_lock_idle_lock), "Unlock", unlock + (unlock == 1 ? " card" : " cards"), this::editUnlock, null);
+        rule(glyph(android.R.drawable.ic_lock_idle_lock), "Unlock", unlock + (unlock == 1 ? " card" : " cards"),
+                () -> editCards("Unlock", "Cards per unlock", prefs.cardsPerUnlock(), prefs::setCardsPerUnlock), null);
         int every = prefs.remindMinutes(), remind = prefs.remindCards();
         rule(glyph(android.R.drawable.ic_popup_reminder), "Reminder",
                 every <= 0 ? "off" : remind + (remind == 1 ? " card" : " cards") + " every " + every + " min", this::editReminder, null);
+        int widget = prefs.widgetCards();
+        rule(glyph(android.R.drawable.ic_menu_agenda), "Widget tap", widget + (widget == 1 ? " card" : " cards"),
+                () -> editCards("Widget tap", "Cards per tap", prefs.widgetCards(), prefs::setWidgetCards), null);
         for (int i = 0; i < list.size(); i++) {
             int at = i;
             Prefs.Target t = list.get(i);
@@ -292,11 +296,11 @@ public class MainActivity extends Activity {
         return d;
     }
 
-    private void editUnlock() {
+    private void editCards(String title, String label, int current, java.util.function.IntConsumer save) {
         LinearLayout form = form();
-        EditText cards = number(form, "Cards per unlock", Integer.toString(prefs.cardsPerUnlock()), false);
-        new AlertDialog.Builder(this).setTitle("Unlock").setView(form)
-                .setPositiveButton("Save", (d, w) -> { prefs.setCardsPerUnlock(Math.max(1, parse(cards, 1))); draw(); })
+        EditText cards = number(form, label, Integer.toString(current), false);
+        new AlertDialog.Builder(this).setTitle(title).setView(form)
+                .setPositiveButton("Save", (d, w) -> { save.accept(Math.max(1, parse(cards, 1))); draw(); })
                 .setNegativeButton("Cancel", null)
                 .show();
     }

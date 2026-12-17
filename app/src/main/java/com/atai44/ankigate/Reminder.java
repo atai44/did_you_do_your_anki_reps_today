@@ -36,6 +36,13 @@ public class Reminder extends BroadcastReceiver {
         context.getSystemService(NotificationManager.class).cancel(ID);
     }
 
+    /** Nothing is left to review (say, it was all done in AnkiDroid): a reminder still showing goes away and the countdown restarts. */
+    static void nothingLeft(Context context) {
+        for (android.service.notification.StatusBarNotification n : context.getSystemService(NotificationManager.class).getActiveNotifications()) {
+            if (n.getId() == ID) { schedule(context); clear(context); }
+        }
+    }
+
     @Override public void onReceive(Context context, Intent intent) {
         Prefs prefs = new Prefs(context);
         if (!prefs.enabled() || prefs.remindMinutes() <= 0) return;
@@ -54,8 +61,7 @@ public class Reminder extends BroadcastReceiver {
     private static void post(Context context, Progress p, int cards) {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Review reminders", NotificationManager.IMPORTANCE_HIGH));
-        PendingIntent review = PendingIntent.getActivity(context, 3,
-                new Intent(context, ReviewActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent review = ReviewActivity.intent(context, Trigger.NOTIFICATION);
         nm.notify(ID, new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
                 .setContentTitle(cards == 1 ? "Time for a review" : "Time for " + cards + " reviews")

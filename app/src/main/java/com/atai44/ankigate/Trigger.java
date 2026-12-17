@@ -6,6 +6,7 @@ enum Trigger {
     NOTIFICATION("Notification"),
     APP("App"),
     WEBSITE("Website"),
+    WIDGET("Widget"),
     MANUAL("Try it now");
 
     final String label;

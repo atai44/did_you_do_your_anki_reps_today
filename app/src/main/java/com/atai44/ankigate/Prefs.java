@@ -59,6 +59,8 @@ final class Prefs {
     int remindMinutes() { return p.getInt("remind_minutes", 0); }
     void setRemindMinutes(int n) { p.edit().putInt("remind_minutes", n).apply(); }
 
+    int widgetCards() { return p.getInt("widget_cards", 1); }
+    void setWidgetCards(int n) { p.edit().putInt("widget_cards", n).apply(); }
     int remindCards() { return p.getInt("remind_cards", 1); }
     void setRemindCards(int n) { p.edit().putInt("remind_cards", n).apply(); }
 

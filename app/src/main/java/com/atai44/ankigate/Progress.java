@@ -9,6 +9,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Path.Direction;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.format.DateFormat;
@@ -157,7 +158,7 @@ final class Progress {
         Bitmap b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
         Path round = new Path();
-        round.addRoundRect(0, 0, width, height, height / 2f, height / 2f, Path.Direction.CW);
+        round.addRoundRect(0, 0, width, height, height / 2f, height / 2f, Direction.CW);
         c.clipPath(round);
         c.drawColor(track);
         Paint paint = new Paint();
@@ -168,6 +169,26 @@ final class Progress {
             float w = seg[i] * width;
             c.drawRect(x, 0, x + w, height, paint);
             x += w;
+        }
+        return b;
+    }
+
+    /** The square widget's picture: what's left of each deck stacked from the bottom, the first deck lowest, emptying from the top. */
+    Bitmap square(int size, int empty) {
+        Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Path round = new Path();
+        round.addRoundRect(0, 0, size, size, size * 0.24f, size * 0.24f, Direction.CW);
+        c.clipPath(round);
+        c.drawColor(empty);
+        Paint paint = new Paint();
+        float[] seg = segments();
+        float y = size;
+        for (int i = 0; i < seg.length; i++) {
+            paint.setColor(color(i));
+            float h = seg[i] * size;
+            c.drawRect(0, y - h, size, y, paint);
+            y -= h;
         }
         return b;
     }
@@ -190,6 +211,7 @@ final class Progress {
                 updateWidgets(app, p);
                 GateService service = GateService.instance;
                 if (service != null && p != null) service.showProgress(p);
+                if (p != null && p.remaining() == 0) Reminder.nothingLeft(app);
             } catch (RuntimeException ignored) {
             } finally {
                 if (then != null) then.run();
@@ -199,27 +221,33 @@ final class Progress {
 
     private static void updateWidgets(Context context, Progress p) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
-        int[] ids = manager.getAppWidgetIds(new ComponentName(context, ProgressWidget.class));
-        if (ids.length == 0) return;
-        Intent open = context.getPackageManager().getLaunchIntentForPackage(Anki.PACKAGE);
-        if (open == null) open = new Intent(context, MainActivity.class);
-        PendingIntent click = PendingIntent.getActivity(context, 2, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent click = ReviewActivity.intent(context, Trigger.WIDGET);
         boolean dark = (context.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
                 == android.content.res.Configuration.UI_MODE_NIGHT_YES;
-        for (int id : ids) {
+        int background = p == null ? background(0, dark) : background(p.behind(System.currentTimeMillis()), dark);
+        for (int id : manager.getAppWidgetIds(new ComponentName(context, ProgressWidget.class))) {
             RemoteViews v;
             if (p == null) {
                 v = new RemoteViews(context.getPackageName(), R.layout.progress_widget);
                 v.setTextViewText(R.id.title, "Open Anki Jail to finish setup");
                 v.setViewVisibility(R.id.bar, View.GONE);
                 v.setViewVisibility(R.id.legend, View.GONE);
+                v.setOnClickPendingIntent(R.id.root, PendingIntent.getActivity(context, 2, new Intent(context, MainActivity.class), PendingIntent.FLAG_IMMUTABLE));
             } else {
                 v = p.views(context, R.layout.progress_widget, dark ? 0x33FFFFFF : 0x26000000, true);
-                v.setInt(R.id.background, "setColorFilter", background(p.behind(System.currentTimeMillis()), dark));
+                v.setInt(R.id.background, "setColorFilter", background);
                 v.setTextColor(R.id.title, dark ? 0xFFFFFFFF : 0xFF202124);
                 v.setTextColor(R.id.legend, dark ? 0xFFFFFFFF : 0xFF202124);
+                v.setOnClickPendingIntent(R.id.root, click);
             }
-            v.setOnClickPendingIntent(R.id.root, click);
+            manager.updateAppWidget(id, v);
+        }
+        for (int id : manager.getAppWidgetIds(new ComponentName(context, SquareWidget.class))) {
+            RemoteViews v = new RemoteViews(context.getPackageName(), R.layout.square_widget);
+            v.setImageViewBitmap(R.id.fill, (p == null ? new Progress() : p).square(240, background));
+            v.setTextViewText(R.id.count, p == null ? "?" : Integer.toString(p.remaining()));
+            v.setOnClickPendingIntent(R.id.root, p == null
+                    ? PendingIntent.getActivity(context, 2, new Intent(context, MainActivity.class), PendingIntent.FLAG_IMMUTABLE) : click);
             manager.updateAppWidget(id, v);
         }
     }

@@ -116,7 +116,8 @@ public class GateService extends Service {
         Prefs prefs = new Prefs(this);
         if (intent != null && ACTION_SHOW.equals(intent.getAction())) {
             Trigger trigger = Trigger.valueOf(intent.getStringExtra(EXTRA_TRIGGER));
-            overlay.show(trigger, trigger == Trigger.NOTIFICATION ? prefs.remindCards() : prefs.cardsPerUnlock(), false, trigger == Trigger.MANUAL);
+            int cards = trigger == Trigger.NOTIFICATION ? prefs.remindCards() : trigger == Trigger.WIDGET ? prefs.widgetCards() : prefs.cardsPerUnlock();
+            overlay.show(trigger, cards, false, trigger == Trigger.MANUAL);
         } else if (!prefs.enabled() && !overlay.showing()) {
             stopSelf();
         }
@@ -144,8 +145,7 @@ public class GateService extends Service {
 
     private Notification notification() {
         // Tapping it starts a review, like tapping a reminder; settings are opened from the app's icon.
-        PendingIntent open = PendingIntent.getActivity(this, 3,
-                new Intent(this, ReviewActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent open = ReviewActivity.intent(this, Trigger.NOTIFICATION);
         Notification.Builder b = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
                 .setContentIntent(open)
