@@ -96,4 +96,18 @@ public class LogicTest {
         assertEquals("2 cards every tap", new Prefs.Target(false, "a", "A", Prefs.Target.EVERY_TAP, 2).modeLabel());
         assertEquals("until reviews are done", new Prefs.Target(false, "a", "A", Prefs.Target.UNTIL_DONE, 2).modeLabel());
     }
+
+    @Test public void chartNumbers() {
+        java.util.List<int[]> days = java.util.Arrays.asList(new int[] {1, 2}, new int[] {0, 0}, new int[] {4, 0});
+        org.junit.Assert.assertArrayEquals(new long[] {13, 13, 17}, Charts.cumulative(10, days));
+        Calendar c = Calendar.getInstance();
+        c.set(2026, Calendar.MARCH, 10, 23, 30);
+        long late = c.getTimeInMillis();
+        c.set(Calendar.HOUR_OF_DAY, 7);
+        int[] hours = Charts.hours(java.util.Arrays.asList(late, late, c.getTimeInMillis()));
+        assertEquals(2, hours[23]);
+        assertEquals(1, hours[7]);
+        assertEquals("00:01:05", Stats.clock(65_000));
+        assertEquals("2d 03:00:00", Stats.clock((51 * 3600) * 1000L));
+    }
 }

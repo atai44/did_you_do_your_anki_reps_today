@@ -15,7 +15,9 @@ import android.os.SystemClock;
  * a review, finishing that review clears it, and swiping it away just brings it back.
  */
 public class Reminder extends BroadcastReceiver {
-    private static final String FIRE = "com.atai44.ankigate.REMIND", DISMISSED = "com.atai44.ankigate.REMINDER_DISMISSED";
+    private static final String FIRE = "com.atai44.ankigate.REMIND", DISMISSED = "com.atai44.ankigate.REMINDER_DISMISSED", LOOK = "com.atai44.ankigate.LOOK";
+    /** With nothing left and the notification gone, how often to look for cards coming due. */
+    private static final long LOOK_MS = 30 * 60_000L;
     private static final String CHANNEL = "remind";
     private static final int ID = 2;
 
@@ -32,6 +34,12 @@ public class Reminder extends BroadcastReceiver {
         alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + prefs.remindMinutes() * 60_000L, fire);
     }
 
+    /** Nothing is left, so the service has dropped its notification and may be stopped by Android: look again later and bring it back when cards are due. */
+    static void watchForDue(Context context) {
+        context.getSystemService(AlarmManager.class).setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                SystemClock.elapsedRealtime() + LOOK_MS, intent(context, LOOK));
+    }
+
     static void clear(Context context) {
         context.getSystemService(NotificationManager.class).cancel(ID);
     }
@@ -45,6 +53,21 @@ public class Reminder extends BroadcastReceiver {
 
     @Override public void onReceive(Context context, Intent intent) {
         Prefs prefs = new Prefs(context);
+        if (LOOK.equals(intent.getAction())) {
+            if (!prefs.enabled()) return;
+            PendingResult looking = goAsync();
+            new Thread(() -> {
+                try {
+                    Progress p = Progress.load(context);
+                    if (p != null && p.remaining() > 0) GateService.start(context);
+                    else watchForDue(context);
+                } catch (RuntimeException ignored) {
+                } finally {
+                    looking.finish();
+                }
+            }).start();
+            return;
+        }
         if (!prefs.enabled() || prefs.remindMinutes() <= 0) return;
         PendingResult pending = goAsync();
         new Thread(() -> {

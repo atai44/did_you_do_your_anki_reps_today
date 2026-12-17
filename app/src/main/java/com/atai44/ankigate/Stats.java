@@ -18,7 +18,7 @@ final class Stats {
     /** Anki's default "next day starts at" hour; AnkiDroid doesn't share the real setting. */
     static final int DAY_START_HOUR = 4;
     private static final long DAY_MS = 24 * 60 * 60 * 1000L;
-    private static final int KEEP_DAYS = 60;
+    private static final int KEEP_DAYS = 3650;
 
     private final SharedPreferences p;
 
@@ -26,13 +26,49 @@ final class Stats {
 
     // ---- cards answered through Anki Jail ----
 
-    void recordAnswer(Trigger trigger, long millisTaken) {
+    void recordAnswer(Trigger trigger, long millisTaken) { recordAnswer(trigger, millisTaken, System.currentTimeMillis()); }
+
+    void recordAnswer(Trigger trigger, long millisTaken, long now) {
+        TreeMap<String, int[]> daily = daily();
+        // Cards answered before days were kept apart: remembered so the running total still starts from them.
+        if (daily.isEmpty() && !p.contains("before_daily")) p.edit().putLong("before_daily", answered()).apply();
+        int[] today = daily.get(dayKey(now));
+        if (today == null) daily.put(dayKey(now), today = new int[Trigger.values().length]);
+        today[trigger.ordinal()]++;
+        StringBuilder raw = new StringBuilder();
+        for (Map.Entry<String, int[]> e : daily.entrySet()) {
+            raw.append(e.getKey()).append('=');
+            for (Trigger t : Trigger.values()) if (e.getValue()[t.ordinal()] > 0) raw.append(t.name()).append(':').append(e.getValue()[t.ordinal()]).append(',');
+            raw.append(';');
+        }
+        p.edit().putString("daily", raw.toString()).apply();
         p.edit()
                 .putLong("answered", answered() + 1)
                 .putLong("answered_" + trigger.name(), answered(trigger) + 1)
                 .putLong("answer_ms", p.getLong("answer_ms", 0) + millisTaken)
                 .apply();
     }
+
+    /** Anki day (yyyy-MM-dd) -> cards answered that day, one count per {@link Trigger} in its order. */
+    TreeMap<String, int[]> daily() {
+        TreeMap<String, int[]> out = new TreeMap<>();
+        for (String part : p.getString("daily", "").split(";")) {
+            int eq = part.indexOf('=');
+            if (eq <= 0) continue;
+            int[] counts = new int[Trigger.values().length];
+            for (String one : part.substring(eq + 1).split(",")) {
+                int colon = one.indexOf(':');
+                if (colon <= 0) continue;
+                try { counts[Trigger.valueOf(one.substring(0, colon)).ordinal()] = Integer.parseInt(one.substring(colon + 1)); }
+                catch (IllegalArgumentException ignored) { }
+            }
+            out.put(part.substring(0, eq), counts);
+        }
+        return out;
+    }
+
+    /** Cards answered before per-day counts were kept. */
+    long beforeDaily() { return p.getLong("before_daily", 0); }
 
     long answered() { return p.getLong("answered", 0); }
     long answered(Trigger trigger) { return p.getLong("answered_" + trigger.name(), 0); }
@@ -170,6 +206,20 @@ final class Stats {
         Calendar c = Calendar.getInstance();
         c.setTimeInMillis(dayStart(now));
         return String.format(Locale.US, "%04d-%02d-%02d", c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH));
+    }
+
+    /** The Anki day {@code back} days before the one containing {@code now}. */
+    static String dayKey(long now, int back) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(dayStart(now));
+        c.add(Calendar.DAY_OF_MONTH, -back);
+        return String.format(Locale.US, "%04d-%02d-%02d", c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH));
+    }
+
+    /** "3d 04:05:09", counting up by the second. */
+    static String clock(long millis) {
+        long s = millis / 1000;
+        return (s >= 86400 ? s / 86400 + "d " : "") + String.format(Locale.US, "%02d:%02d:%02d", (s / 3600) % 24, (s / 60) % 60, s % 60);
     }
 
     /** "3d 4h", "5h 12m", "8m". */

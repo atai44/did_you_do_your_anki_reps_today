@@ -1,0 +1,8 @@
+<resources>
+    <color name="paper">#121212</color>
+    <color name="ink">#E8EAED</color>
+    <color name="muted">#9AA0A6</color>
+    <color name="band">#2A2B2E</color>
+    <color name="accent">#4DB6AC</color>
+    <color name="danger">#EF5350</color>
+</resources>

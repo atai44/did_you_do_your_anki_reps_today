@@ -43,6 +43,7 @@ public class GateService extends Service {
     private ReviewOverlay overlay;
     private Callback callback;
     private Progress progress;
+    private volatile boolean foreground;
     private final BroadcastReceiver events = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             long now = System.currentTimeMillis();
@@ -140,7 +141,19 @@ public class GateService extends Service {
     /** Puts today's progress in the notification, where it also shows on the lock screen. */
     void showProgress(Progress p) {
         progress = p;
-        if (instance == this) getSystemService(NotificationManager.class).notify(1, notification());
+        if (instance != this) return;
+        if (p.remaining() == 0 && overlay.idle()) {
+            // Nothing left today: no notification. An alarm looks now and then for cards coming due.
+            if (foreground) main.post(() -> {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                foreground = false;
+                Reminder.watchForDue(this);
+            });
+        } else if (!foreground) {
+            main.post(this::goForeground);
+        } else {
+            getSystemService(NotificationManager.class).notify(1, notification());
+        }
     }
 
     private Notification notification() {
@@ -171,6 +184,7 @@ public class GateService extends Service {
         Notification n = notification();
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         else startForeground(1, n);
+        foreground = true;
     }
 
     @Override public void onDestroy() {

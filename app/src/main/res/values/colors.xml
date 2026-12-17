@@ -2,4 +2,8 @@
     <color name="paper">#FAFAFA</color>
     <color name="ink">#202124</color>
     <color name="muted">#5F6368</color>
+    <!-- Behind section titles. -->
+    <color name="band">#E8EAED</color>
+    <color name="accent">#00796B</color>
+    <color name="danger">#C62828</color>
 </resources>

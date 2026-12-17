@@ -50,6 +50,11 @@ public class MainActivity extends Activity {
     }
 
     private ScrollView scroll;
+    /** Space at the sides of the screen, in dp. Section bands reach across it. */
+    private static final int PAD = 20;
+    /** Days shown in the Stats pictures; 0 = everything. */
+    private int range = 7;
+    private final android.os.Handler clock = new android.os.Handler(android.os.Looper.getMainLooper());
 
     private void draw() {
         int scrolled = scroll == null ? 0 : scroll.getScrollY();   // redrawing shouldn't jump back to the top
@@ -58,13 +63,12 @@ public class MainActivity extends Activity {
         scroll.setBackgroundColor(getColor(R.color.paper));
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (20 * getResources().getDisplayMetrics().density);
-        root.setPadding(pad, pad, pad, pad);
+        root.setPadding(dp(PAD), dp(PAD), dp(PAD), dp(PAD));
         scroll.addView(root);
         setContentView(scroll);
         scroll.post(() -> scroll.scrollTo(0, scrolled));
 
-        text("Anki Jail", 26);
+        text("Anki Jail", 30).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
 
         // Each step returns early so only the next thing to do is shown.
         if (!anki.installed()) {
@@ -98,7 +102,7 @@ public class MainActivity extends Activity {
         deckPriority(decks);
         targets();
 
-        label("Cards");
+        header("Cards");
         toggle("Show intervals", prefs.showIntervals(), prefs::setShowIntervals);
         toggle("Exclude new cards", prefs.excludeNew(), on -> { prefs.setExcludeNew(on); Progress.refresh(this, null); });
         media();
@@ -107,19 +111,40 @@ public class MainActivity extends Activity {
                     new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + Anki.PACKAGE)),
                     new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ankidroid/Anki-Android/releases/latest"))));
         }
-        label("Stats");
         stats();
         turnOffLog();
 
         // Last, below the log of earlier reasons, so turning it off means scrolling past them.
+        Button power;
         if (prefs.enabled()) {
-            action("Turn off", () -> askWhy("Turn off", reason -> {
+            power = action("Turn off", () -> askWhy("Turn off", reason -> {
                 new Stats(this).recordTurnOff(System.currentTimeMillis(), "Turned off: " + reason);
                 setEnabled(false);
             }));
+            outline(power, getColor(R.color.danger));
+        } else {
+            power = action("Turn on", () -> setEnabled(true));
+            android.graphics.drawable.GradientDrawable fill = new android.graphics.drawable.GradientDrawable();
+            fill.setCornerRadius(dp(8));
+            fill.setColor(getColor(R.color.accent));
+            power.setBackground(fill);
+            power.setTextColor(getColor(R.color.paper));
         }
-        else action("Turn on", () -> setEnabled(true));
+        ((LinearLayout.LayoutParams) power.getLayoutParams()).topMargin = dp(24);
         Progress.refresh(this, null);
+    }
+
+    private void outline(Button b, int color) {
+        android.graphics.drawable.GradientDrawable edge = new android.graphics.drawable.GradientDrawable();
+        edge.setCornerRadius(dp(8));
+        edge.setStroke(dp(1), color);
+        b.setBackground(edge);
+        b.setTextColor(color);
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        clock.removeCallbacksAndMessages(null);
     }
 
     private void setEnabled(boolean on) {
@@ -160,10 +185,13 @@ public class MainActivity extends Activity {
     private void turnOffLog() {
         List<String[]> log = new Stats(this).turnOffs();
         if (log.isEmpty()) return;
-        label("Turned off or removed");
+        header("Turned off or removed");
         java.text.DateFormat when = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT);
         for (int i = log.size() - 1; i >= 0; i--) {   // newest first
-            text(when.format(new java.util.Date(Long.parseLong(log.get(i)[0]))) + "\n" + log.get(i)[1], 16);
+            TextView at = text(when.format(new java.util.Date(Long.parseLong(log.get(i)[0]))), 12);
+            at.setTextColor(getColor(R.color.muted));
+            at.setPadding(0, dp(10), 0, 0);
+            text(log.get(i)[1], 15).setPadding(0, 0, 0, dp(4));
         }
     }
 
@@ -201,18 +229,82 @@ public class MainActivity extends Activity {
     private void stats() {
         Stats stats = new Stats(this);
         long now = System.currentTimeMillis();
-        text("On for " + Stats.duration(stats.activeMillis(now)), 16);
-        StringBuilder by = new StringBuilder();
-        for (Trigger t : Trigger.values()) {
-            if (stats.answered(t) == 0) continue;
-            by.append(by.length() == 0 ? "  (" : ", ").append(t.label).append(' ').append(stats.answered(t));
+        String[] names = {"Week", "Month", "All"};
+        int[] spans = {7, 30, 0};
+        View[] choices = new View[3];
+        for (int i = 0; i < 3; i++) {
+            int span = spans[i];
+            Button b = small(names[i], names[i], true, () -> { range = span; draw(); });
+            b.setAllCaps(false);
+            b.setTextColor(getColor(range == span ? R.color.ink : R.color.muted));
+            b.setTypeface(range == span ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
+            choices[i] = b;
         }
-        text(stats.answered() + " cards" + (by.length() == 0 ? "" : by + ")"), 16);
-        java.text.DateFormat time = android.text.format.DateFormat.getTimeFormat(this);
-        long today = stats.completedToday(now);
-        if (today != 0) text("Finished today at " + time.format(new java.util.Date(today)), 16);
-        long usual = stats.averageCompletionOffset(7);
-        if (usual >= 0) text("Usually finished by " + time.format(new java.util.Date(Stats.dayStart(now) + usual)), 16);
+        header("Stats", choices);
+
+        caption("Time on");
+        TextView on = text("", 34);
+        on.setTypeface(android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL));
+        on.setFontFeatureSettings("tnum");   // digits of equal width, so it doesn't jiggle as it counts
+        clock.removeCallbacksAndMessages(null);
+        clock.post(new Runnable() {
+            @Override public void run() {
+                on.setText(Stats.clock(stats.activeMillis(System.currentTimeMillis())));
+                if (prefs.enabled()) clock.postDelayed(this, 1000);
+            }
+        });
+
+        // The days in range, oldest first, ending today.
+        java.util.TreeMap<String, int[]> daily = stats.daily();
+        int span = range;
+        if (span == 0) {
+            span = 7;
+            if (!daily.isEmpty()) while (span < 3650 && Stats.dayKey(now, span - 1).compareTo(daily.firstKey()) > 0) span++;
+        }
+        List<int[]> days = new ArrayList<>();
+        int[] sums = new int[Trigger.values().length];
+        for (int back = span - 1; back >= 0; back--) {
+            int[] day = daily.get(Stats.dayKey(now, back));
+            if (day == null) day = new int[sums.length];
+            for (int i = 0; i < sums.length; i++) sums[i] += day[i];
+            days.add(day);
+        }
+        String first = Stats.dayKey(now, span - 1);
+        long before = stats.beforeDaily();
+        for (java.util.Map.Entry<String, int[]> e : daily.headMap(first).entrySet()) for (int n : e.getValue()) before += n;
+        java.text.DateFormat date = android.text.format.DateFormat.getMediumDateFormat(this);
+        caption("Cards  ·  " + stats.answered() + " in all");
+        root.addView(new Charts.Cards(this, days, before, date.format(new java.util.Date(now - (span - 1) * 86_400_000L)), "Today"),
+                new LinearLayout.LayoutParams(-1, dp(170)));
+        android.text.SpannableStringBuilder legend = new android.text.SpannableStringBuilder();
+        for (Trigger t : Trigger.values()) {
+            if (sums[t.ordinal()] == 0) continue;
+            if (legend.length() > 0) legend.append("    ");
+            int at = legend.length();
+            legend.append("●");
+            legend.setSpan(new android.text.style.ForegroundColorSpan(Charts.COLORS[t.ordinal() % Charts.COLORS.length]), at, at + 1, 0);
+            legend.append(' ').append(t.label).append(' ').append(Integer.toString(sums[t.ordinal()]));
+        }
+        if (legend.length() > 0) {
+            TextView key = text("", 13);
+            key.setText(legend);
+            key.setTextColor(getColor(R.color.muted));
+        }
+
+        List<Long> finished = new ArrayList<>(stats.completions().tailMap(first).values());
+        caption("Finished at");
+        if (finished.isEmpty()) {
+            text("No finished days yet", 15).setTextColor(getColor(R.color.muted));
+        } else {
+            root.addView(new Charts.Finish(this, Charts.hours(finished)), new LinearLayout.LayoutParams(-1, dp(120)));
+        }
+    }
+
+    /** A small title above one thing inside a section. */
+    private void caption(String value) {
+        TextView v = text(value, 13);
+        v.setTextColor(getColor(R.color.muted));
+        v.setPadding(0, dp(14), 0, dp(2));
     }
 
     /** The apps and sites that cost reviews, each removable, then buttons to add more. */
@@ -247,17 +339,30 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** A section title with its add buttons on the same line. */
+    /** A section title on a band across the whole screen, with the section's buttons on the same line. */
     private void header(String name, View... buttons) {
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setBackgroundColor(getColor(R.color.band));
+        head.setPadding(dp(PAD), 0, dp(PAD) - dp(12), 0);
+        head.setMinimumHeight(dp(44));
         TextView title = new TextView(this);
         title.setText(name);
-        title.setTextSize(13);
-        title.setTextColor(getColor(R.color.muted));
+        title.setTextSize(16);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setTextColor(getColor(R.color.ink));
         head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        for (View b : buttons) head.addView(b);
-        root.addView(head);
+        for (View b : buttons) {
+            if (b instanceof Button && ((Button) b).getTypeface() != android.graphics.Typeface.DEFAULT_BOLD && b.isEnabled()
+                    && ((Button) b).getText().toString().startsWith("+")) {
+                ((Button) b).setTextColor(getColor(R.color.accent));
+                ((Button) b).setAllCaps(false);
+            }
+            head.addView(b);
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(-dp(PAD), dp(16), -dp(PAD), dp(4));
+        root.addView(head, lp);
     }
 
     /** One rule: what sets it off and how many cards it costs. Tap to change it. */
@@ -578,15 +683,12 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    private void label(String value) {
-        text(value, 13).setTextColor(getColor(R.color.muted));
-    }
-
-    private void action(String label, Runnable r) {
+    private Button action(String label, Runnable r) {
         Button b = new Button(this);
         b.setAllCaps(false);
         b.setText(label);
         b.setOnClickListener(v -> r.run());
         root.addView(b);
+        return b;
     }
 }
