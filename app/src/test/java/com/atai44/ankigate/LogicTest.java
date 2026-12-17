@@ -107,7 +107,11 @@ public class LogicTest {
         int[] hours = Charts.hours(java.util.Arrays.asList(late, late, c.getTimeInMillis()));
         assertEquals(2, hours[23]);
         assertEquals(1, hours[7]);
-        assertEquals("00:01:05", Stats.clock(65_000));
-        assertEquals("2d 03:00:00", Stats.clock((51 * 3600) * 1000L));
+        assertEquals("1 minute 5 seconds", Stats.clock(65_000));
+        assertEquals("0 seconds", Stats.clock(0));
+        assertEquals(0xFF1E88E5, ColorPicker.parse("#1e88e5"));
+        assertEquals(0, ColorPicker.parse("blue"));
+        assertEquals("#1E88E5", ColorPicker.hex(0xFF1E88E5));
+        assertEquals("2 days 3 hours 0 minutes 0 seconds", Stats.clock((51 * 3600) * 1000L));
     }
 }

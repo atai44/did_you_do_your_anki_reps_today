@@ -1,6 +1,7 @@
 <resources>
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:colorAccent">@color/accent</item>
+        <!-- Dialog buttons and text fields stay neutral; the highlight color is the user's to choose. -->
+        <item name="android:colorAccent">@color/ink</item>
         <item name="android:statusBarColor">@color/paper</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>

@@ -36,6 +36,27 @@ final class Prefs {
         p.edit().putString("decks", raw.toString()).apply();
     }
 
+    static final int SYSTEM = 0, LIGHT = 1, DARK = 2;
+    /** SYSTEM (follow the phone), LIGHT or DARK. */
+    int theme() { return p.getInt("theme", SYSTEM); }
+    void setTheme(int theme) { p.edit().putInt("theme", theme).apply(); }
+
+    /** Whether Anki Jail should look dark right now. */
+    static boolean night(Context context) {
+        int theme = new Prefs(context).theme();
+        if (theme != SYSTEM) return theme == DARK;
+        return (context.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /** The highlight color (switches, charts) the user chose, or 0 for the usual one. */
+    int highlight() { return p.getInt("highlight", 0); }
+    void setHighlight(int color) { p.edit().putInt("highlight", color).apply(); }
+    static int highlight(Context context) {
+        int chosen = new Prefs(context).highlight();
+        return chosen != 0 ? chosen : context.getColor(R.color.accent);
+    }
+
     /** Mirrors AnkiDroid's "Show button time"; AnkiDroid doesn't share that setting with other apps. */
     boolean showIntervals() { return p.getBoolean("intervals", true); }
     void setShowIntervals(boolean on) { p.edit().putBoolean("intervals", on).apply(); }

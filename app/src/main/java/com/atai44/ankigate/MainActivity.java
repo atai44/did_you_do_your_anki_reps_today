@@ -40,6 +40,18 @@ public class MainActivity extends Activity {
         prefs = new Prefs(this);
     }
 
+    /** Light or dark as chosen in Appearance, whatever the phone is set to. */
+    @Override protected void attachBaseContext(android.content.Context base) {
+        int theme = new Prefs(base).theme();
+        if (theme != Prefs.SYSTEM) {
+            android.content.res.Configuration c = new android.content.res.Configuration(base.getResources().getConfiguration());
+            c.uiMode = (c.uiMode & ~android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                    | (theme == Prefs.DARK ? android.content.res.Configuration.UI_MODE_NIGHT_YES : android.content.res.Configuration.UI_MODE_NIGHT_NO);
+            base = base.createConfigurationContext(c);
+        }
+        super.attachBaseContext(base);
+    }
+
     @Override protected void onResume() {
         super.onResume();
         draw();
@@ -111,6 +123,7 @@ public class MainActivity extends Activity {
                     new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + Anki.PACKAGE)),
                     new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ankidroid/Anki-Android/releases/latest"))));
         }
+        appearance();
         stats();
         turnOffLog();
 
@@ -204,6 +217,10 @@ public class MainActivity extends Activity {
         s.setTextColor(getColor(R.color.ink));
         s.setPadding(0, dp(8), 0, dp(8));
         s.setChecked(on);
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        int highlight = Prefs.highlight(this);
+        s.setThumbTintList(new android.content.res.ColorStateList(states, new int[] {highlight, Prefs.night(this) ? 0xFFBDBDBD : 0xFFECECEC}));
+        s.setTrackTintList(new android.content.res.ColorStateList(states, new int[] {highlight & 0x80FFFFFF, getColor(R.color.muted) & 0x80FFFFFF}));
         s.setOnCheckedChangeListener((b, checked) -> save.accept(checked));
         root.addView(s);
     }
@@ -225,7 +242,7 @@ public class MainActivity extends Activity {
         header("Stats", choices);
 
         caption("Time on");
-        TextView on = text("", 34);
+        TextView on = text("", 22);
         on.setTypeface(android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL));
         on.setFontFeatureSettings("tnum");   // digits of equal width, so it doesn't jiggle as it counts
         clock.removeCallbacksAndMessages(null);
@@ -555,9 +572,10 @@ public class MainActivity extends Activity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             long id = order.get(i);
             int chosen = prefs.deckColor(id);
-            View swatch = dot(chosen != 0 ? chosen : Progress.COLORS[i % Progress.COLORS.length], 22);
-            swatch.setContentDescription("Colour");
-            swatch.setOnClickListener(v -> pickColor(id));   // its colour in the progress bar
+            int shown = chosen != 0 ? chosen : Progress.COLORS[i % Progress.COLORS.length];
+            View swatch = dot(shown, 22);
+            swatch.setContentDescription("Color");
+            swatch.setOnClickListener(v -> pickColor(id, shown));   // its color in the progress bar
             LinearLayout.LayoutParams swatchLp = new LinearLayout.LayoutParams(dp(22), dp(22));
             swatchLp.rightMargin = dp(12);
             row.addView(swatch, swatchLp);
@@ -584,30 +602,52 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    /** Choose the deck's colour in the progress bar. */
-    private void pickColor(long deckId) {
-        LinearLayout grid = new LinearLayout(this);
-        grid.setOrientation(LinearLayout.VERTICAL);
-        grid.setPadding(dp(24), dp(16), dp(24), 0);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Colour").setView(grid).setNegativeButton("Cancel", null).create();
-        LinearLayout line = null;
-        for (int i = 0; i < Progress.COLORS.length; i++) {
-            if (i % 5 == 0) {
-                line = new LinearLayout(this);
-                grid.addView(line);
-            }
-            int color = Progress.COLORS[i];
-            View d = dot(color, 40);
-            d.setOnClickListener(v -> {
-                prefs.setDeckColor(deckId, color);
-                dialog.dismiss();
-                draw();
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(40), dp(40));
-            lp.setMargins(dp(6), dp(6), dp(6), dp(6));
-            line.addView(d, lp);
+    /** Choose the deck's color in the progress bar. */
+    private void pickColor(long deckId, int current) {
+        ColorPicker.show(this, "Color", current, color -> { prefs.setDeckColor(deckId, color); draw(); },
+                () -> { prefs.setDeckColor(deckId, 0); draw(); });
+    }
+
+    /** Light or dark, and the highlight color. */
+    private void appearance() {
+        header("Appearance");
+        String[] themes = {"System", "Light", "Dark"};
+        row("Theme", themes[prefs.theme()], null, () -> new AlertDialog.Builder(this).setTitle("Theme")
+                .setSingleChoiceItems(themes, prefs.theme(), (d, which) -> {
+                    d.dismiss();
+                    prefs.setTheme(which);
+                    if (prefs.enabled()) {   // the review screen takes its look when the service starts
+                        GateService.stop(this);
+                        GateService.start(this);
+                    }
+                    Progress.refresh(this, null);
+                    recreate();
+                }).show());
+        int highlight = Prefs.highlight(this);
+        row("Highlight color", null, dot(highlight, 22), () -> ColorPicker.show(this, "Highlight color", highlight,
+                color -> { prefs.setHighlight(color); draw(); }, () -> { prefs.setHighlight(0); draw(); }));
+    }
+
+    /** A setting on one line: its name, and its value as words or a color dot. Tap to change it. */
+    private void row(String name, String value, View swatch, Runnable edit) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(48));
+        row.setOnClickListener(v -> edit.run());
+        TextView title = new TextView(this);
+        title.setText(name);
+        title.setTextSize(16);
+        title.setTextColor(getColor(R.color.ink));
+        row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        if (value != null) {
+            TextView detail = new TextView(this);
+            detail.setText(value);
+            detail.setTextSize(14);
+            detail.setTextColor(getColor(R.color.muted));
+            row.addView(detail);
         }
-        dialog.show();
+        if (swatch != null) row.addView(swatch, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        root.addView(row);
     }
 
     private void move(List<Long> order, int from, int to) {

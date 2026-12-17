@@ -90,7 +90,7 @@ final class ReviewOverlay {
     private boolean canLeave;
 
     ReviewOverlay(Context context, Listener listener) {
-        night = (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        night = Prefs.night(context);
         this.context = new ContextThemeWrapper(context, night
                 ? android.R.style.Theme_Material_NoActionBar
                 : android.R.style.Theme_Material_Light_NoActionBar);

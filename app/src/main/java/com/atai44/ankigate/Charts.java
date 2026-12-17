@@ -122,7 +122,7 @@ final class Charts {
         Finish(Context context, int[] hours) {
             super(context);
             this.hours = hours;
-            accent = context.getColor(R.color.accent);
+            accent = Prefs.highlight(context);
             muted = context.getColor(R.color.muted);
             grid = context.getColor(R.color.band);
         }

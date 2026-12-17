@@ -222,8 +222,7 @@ final class Progress {
     private static void updateWidgets(Context context, Progress p) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         PendingIntent click = ReviewActivity.intent(context, Trigger.WIDGET);
-        boolean dark = (context.getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        boolean dark = Prefs.night(context);
         int background = p == null ? background(0, dark) : background(p.behind(System.currentTimeMillis()), dark);
         for (int id : manager.getAppWidgetIds(new ComponentName(context, ProgressWidget.class))) {
             RemoteViews v;
