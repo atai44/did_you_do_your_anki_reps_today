@@ -115,7 +115,13 @@ final class Anki {
      * With excludeNew, the first card in AnkiDroid's queue that isn't new.
      */
     private Card nextCard(long deckId, List<Deck> decks, boolean excludeNew) {
-        List<Object[]> queue = queue(deckId, excludeNew ? LOOK_AHEAD : 1);
+        int limit = 1;
+        if (excludeNew) {
+            // Today's new cards may all come first, so look past every one of them.
+            Deck deck = deckId == 0 ? selected() : find(decks, deckId);
+            limit = (deck == null ? LOOK_AHEAD : deck.fresh) + 1;
+        }
+        List<Object[]> queue = queue(deckId, limit);
         for (int i = 0; i < queue.size(); i++) {
             long noteId = (Long) queue.get(i)[0];
             int ord = (Integer) queue.get(i)[1];
@@ -162,6 +168,8 @@ final class Anki {
             try (Cursor c = resolver.query(SCHEDULE, new String[] {"note_id"}, "limit=1,deckID=" + d.id, null, null)) { /* the query is the point */ }
             return;
         }
+        // No other deck listed: AnkiDroid leaves an empty Default deck (id 1) out of its list, but it is still there.
+        if (selected != 1) try (Cursor c = resolver.query(SCHEDULE, new String[] {"note_id"}, "limit=1,deckID=1", null, null)) { /* as above */ }
     }
 
     /** The deck AnkiDroid itself is on, or -1. */
