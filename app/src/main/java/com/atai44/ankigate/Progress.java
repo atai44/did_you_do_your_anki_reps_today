@@ -130,20 +130,20 @@ final class Progress {
         return out;
     }
 
-    /** How much of the bar each deck has filled: its cards done today as a fraction of all of today's cards. */
+    /** How much of the bar each deck still takes up: its cards left as a fraction of all of today's cards, done or not. */
     float[] segments() {
         int n = names.size();
         float total = 0;
         float[] out = new float[n];
         for (int i = 0; i < n; i++) {
-            out[i] = Math.max(0, done.get(i));
-            total += out[i] + remaining.get(i);
+            out[i] = remaining.get(i);
+            total += out[i] + Math.max(0, done.get(i));
         }
         for (int i = 0; i < n; i++) out[i] = total == 0 ? 0 : out[i] / total;
         return out;
     }
 
-    /** The bar: empty at the start of the day, filling from the left with each deck's colour as its cards get done. */
+    /** The bar: full at the start of the day, one colour per deck, and whittled down from the right as cards get done. */
     Bitmap bar(int width, int height, int track) {
         Bitmap b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);

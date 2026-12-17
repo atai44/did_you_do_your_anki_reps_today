@@ -47,16 +47,18 @@ public class LogicTest {
         assertEquals(0xFFC62828, Progress.background(1, true));
     }
 
-    @Test public void barFillsWithEachDecksDoneCards() {
+    @Test public void barStartsFullAndShrinksAsCardsGetDone() {
         Progress p = new Progress();
-        p.names.add("a"); p.remaining.add(3); p.done.add(1);
-        p.names.add("b"); p.remaining.add(4); p.done.add(-1);   // unknown counts as none done
-        assertArrayEquals(new float[] {0.125f, 0f}, p.segments(), 0.0001f);
-        assertEquals(7, p.remaining());
+        p.names.add("a"); p.remaining.add(3); p.done.add(0);
+        p.names.add("b"); p.remaining.add(1); p.done.add(0);
+        assertArrayEquals("nothing done: the bar is full", new float[] {0.75f, 0.25f}, p.segments(), 0.0001f);
+        p.remaining.set(0, 1); p.done.set(0, 2);
+        assertArrayEquals(new float[] {0.25f, 0.25f}, p.segments(), 0.0001f);
+        p.done.set(1, -1);   // unknown counts as none done
         assertEquals(-1, p.done());
-        p.done.set(1, 0);
+        assertEquals(2, p.remaining());
         p.remaining.set(0, 0); p.remaining.set(1, 0);
-        assertArrayEquals("all done: the bar is full", new float[] {1f, 0f}, p.segments(), 0.0001f);
+        assertArrayEquals("all done: the bar is empty", new float[] {0f, 0f}, p.segments(), 0.0001f);
     }
 
     @Test public void timeEstimates() {
