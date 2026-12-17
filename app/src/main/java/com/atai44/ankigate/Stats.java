@@ -129,6 +129,24 @@ final class Stats {
         return sum / n;
     }
 
+    // ---- why it was turned off ----
+
+    /** Records that Anki Jail was turned off or an app or website rule was removed, with the reason the user typed. */
+    void recordTurnOff(long now, String reason) {
+        String line = now + "\t" + reason.replace('\t', ' ').replace('\n', ' ').trim() + "\n";
+        p.edit().putString("turn_offs", p.getString("turn_offs", "") + line).apply();
+    }
+
+    /** Every such entry, oldest first: {when (millis as text), what and why}. */
+    List<String[]> turnOffs() {
+        List<String[]> out = new ArrayList<>();
+        for (String line : p.getString("turn_offs", "").split("\n")) {
+            int tab = line.indexOf('\t');
+            if (tab > 0) out.add(new String[] {line.substring(0, tab), line.substring(tab + 1)});
+        }
+        return out;
+    }
+
     // ---- the Anki day ----
 
     /** Start of the Anki day containing {@code now} (04:00 local time). */

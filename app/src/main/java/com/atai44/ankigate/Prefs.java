@@ -43,6 +43,10 @@ final class Prefs {
     int cardsPerUnlock() { return p.getInt("cards", 1); }
     void setCardsPerUnlock(int n) { p.edit().putInt("cards", n).apply(); }
 
+    /** Whether to show pictures and play audio from AnkiDroid's media folder (when it can be read). */
+    boolean media() { return p.getBoolean("media", true); }
+    void setMedia(boolean on) { p.edit().putBoolean("media", on).apply(); }
+
     /** Minutes between reminder notifications; 0 = no reminders. */
     int remindMinutes() { return p.getInt("remind_minutes", 0); }
     void setRemindMinutes(int n) { p.edit().putInt("remind_minutes", n).apply(); }

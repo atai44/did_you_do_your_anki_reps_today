@@ -10,8 +10,4 @@ public class ProgressWidget extends AppWidgetProvider {
         PendingResult pending = goAsync();
         Progress.refresh(context, pending::finish);
     }
-
-    @Override public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager, int id, android.os.Bundle options) {
-        Progress.refresh(context, null);   // resized: the deck list may now fit, or no longer fit
-    }
 }

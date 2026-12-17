@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.text.InputType;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.content.Intent;
 import android.net.Uri;
@@ -106,23 +107,6 @@ public class MainActivity extends Activity {
         times.setOnCheckedChangeListener((b, on) -> prefs.setShowIntervals(on));
         root.addView(times);
 
-        boolean on = prefs.enabled();
-        action(on ? "Turn off" : "Turn on", () -> {
-            prefs.setEnabled(!on);
-            long now = System.currentTimeMillis();
-            if (on) new Stats(this).activeStop(now);
-            else new Stats(this).activeStart(now, now - android.os.SystemClock.elapsedRealtime());
-            Reminder.schedule(this);
-            if (!on) {
-                if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 2);
-                GateService.start(this);
-            } else {
-                GateService.stop(this);
-            }
-            draw();
-        });
-        action("Try it now", () -> GateService.show(this, Trigger.MANUAL));
-
         label("Reminders");
         picker(REMIND_LABELS, REMIND_MINUTES, prefs.remindMinutes(), n -> { prefs.setRemindMinutes(n); Reminder.schedule(this); });
         if (prefs.remindMinutes() > 0) {
@@ -133,26 +117,98 @@ public class MainActivity extends Activity {
         label("Apps and websites");
         targets();
 
-        if (!Media.hasAccess()) {
-            action("Allow pictures and audio", () -> open(
-                    new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())),
-                    new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)));
-        } else if (!Media.available()) {
-            text("Pictures and audio: this AnkiDroid keeps them where other apps can't read", 14).setTextColor(getColor(R.color.muted));
-        }
+        media(pad);
         if (!Anki.refreshesAfterOutsideAnswers(anki.version())) {
             action("Update AnkiDroid (" + anki.version() + " doesn't notice outside reviews)", () -> open(
                     new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + Anki.PACKAGE)),
                     new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ankidroid/Anki-Android/releases/latest"))));
         }
-        if (Build.VERSION.SDK_INT >= 26 && getSystemService(AppWidgetManager.class).isRequestPinAppWidgetSupported()) {
-            action("Add home screen widget", () -> getSystemService(AppWidgetManager.class)
-                    .requestPinAppWidget(new ComponentName(this, ProgressWidget.class), null, null));
-        }
-
         label("Stats");
         stats();
+        turnOffLog();
+
+        // Last, below the log of earlier reasons, so turning it off means scrolling past them.
+        if (prefs.enabled()) {
+            action("Turn off", () -> askWhy("Turn off", "Why are you turning it off?", reason -> {
+                new Stats(this).recordTurnOff(System.currentTimeMillis(), "Turned off: " + reason);
+                setEnabled(false);
+            }));
+        }
+        else action("Turn on", () -> setEnabled(true));
         Progress.refresh(this, null);
+    }
+
+    private void setEnabled(boolean on) {
+        prefs.setEnabled(on);
+        long now = System.currentTimeMillis();
+        if (on) new Stats(this).activeStart(now, now - android.os.SystemClock.elapsedRealtime());
+        else new Stats(this).activeStop(now);
+        Reminder.schedule(this);
+        if (on) {
+            if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 2);
+            GateService.start(this);
+        } else {
+            GateService.stop(this);
+        }
+        draw();
+    }
+
+    /** Turning off, or removing an app or website, needs a typed reason, which is kept and shown above the Turn off button from then on. */
+    private void askWhy(String title, String hint, java.util.function.Consumer<String> then) {
+        EditText input = new EditText(this);
+        input.setHint(hint);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        FrameLayout box = new FrameLayout(this);
+        box.setPadding(dp(24), dp(8), dp(24), 0);
+        box.addView(input);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(box)
+                .setPositiveButton(title, (d, w) -> then.accept(input.getText().toString().trim()))
+                .setNegativeButton("Cancel", null)
+                .show();
+        Button confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        confirm.setEnabled(false);
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
+            @Override public void afterTextChanged(android.text.Editable s) { confirm.setEnabled(s.toString().trim().length() > 0); }
+        });
+    }
+
+    private void turnOffLog() {
+        List<String[]> log = new Stats(this).turnOffs();
+        if (log.isEmpty()) return;
+        label("Turned off or removed");
+        java.text.DateFormat when = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT);
+        for (int i = log.size() - 1; i >= 0; i--) {   // newest first
+            text(when.format(new java.util.Date(Long.parseLong(log.get(i)[0]))) + "\n" + log.get(i)[1], 16);
+        }
+    }
+
+    /** Pictures and audio come straight from AnkiDroid's media folder, which only some AnkiDroid installs let other apps read. */
+    private void media(int pad) {
+        Switch media = new Switch(this);
+        media.setText("Pictures and audio");
+        media.setTextSize(16);
+        media.setTextColor(getColor(R.color.ink));
+        media.setPadding(0, pad / 2, 0, pad / 2);
+        boolean on = prefs.media() && Media.hasAccess();
+        media.setChecked(on);
+        media.setOnCheckedChangeListener((b, checked) -> {
+            prefs.setMedia(checked);
+            if (checked && !Media.hasAccess()) {
+                open(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())),
+                        new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+            } else {
+                draw();
+            }
+        });
+        root.addView(media);
+        if (on && !Media.available()) {
+            text("Anki Jail can't find AnkiDroid's media folder (" + Media.dir() + "). AnkiDroid from the Play Store keeps its "
+                    + "media in a private folder no other app can read, so cards show without pictures or sound. The \"full\" "
+                    + "AnkiDroid from its GitHub releases page keeps it in the shared folder above; check AnkiDroid > Settings > "
+                    + "Advanced > AnkiDroid directory.", 14).setTextColor(getColor(R.color.muted));
+        }
     }
 
     private void stats() {
@@ -192,15 +248,22 @@ public class MainActivity extends Activity {
             name.setPadding(0, dp(6), 0, dp(6));
             name.setOnClickListener(v -> editRule(t));   // tap a rule to change it
             row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-            row.addView(small("✕", "Remove", true, () -> { list.remove(at); prefs.setTargets(list); draw(); }));
+            row.addView(small("✕", "Remove", true, () -> askWhy("Remove " + t.label, "Why are you removing it?", reason -> {
+                new Stats(this).recordTurnOff(System.currentTimeMillis(), "Removed " + t.label + " (" + t.modeLabel() + "): " + reason);
+                list.remove(at);
+                prefs.setTargets(list);
+                draw();
+            })));
             root.addView(row);
         }
         if (!list.isEmpty() && !WatchService.enabled(this)) {
             action("Allow Anki Jail to see the open app", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-            // Android blocks this switch for apps installed from a file until it's allowed on the app's info page.
-            text("If Android says \"Restricted setting\": open App info below, tap ⋮ at the top right, choose \"Allow restricted settings\", then try again.", 14)
+            // Android blocks this switch for apps installed from a file until it's allowed on the app's info page,
+            // and only offers that after the block has been shown once.
+            text("If Android says \"Restricted setting\": close that message, then open the phone's Settings > Apps > Anki Jail, "
+                    + "tap ⋮ at the top right and choose \"Allow restricted settings\". The ⋮ only appears after you've seen the "
+                    + "message, and not when the page is opened from another app. Then come back and tap the button again.", 14)
                     .setTextColor(getColor(R.color.muted));
-            action("App info", () -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
         }
         LinearLayout row = new LinearLayout(this);
         Button app = new Button(this);
@@ -264,7 +327,7 @@ public class MainActivity extends Activity {
         form.setPadding(dp(24), dp(8), dp(24), 0);
         Spinner mode = new Spinner(this);
         mode.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[] {"Every few minutes", "Every tap", "Until reviews are done"}));
+                new String[] {"Regular intervals", "Every tap", "Until reviews are done"}));
         mode.setSelection(t.mode == Prefs.Target.EVERY_TAP ? 1 : t.mode == Prefs.Target.UNTIL_DONE ? 2 : 0);
         form.addView(mode);
         EditText minutes = number(form, "Minutes between reviews", t.mode > 0 ? t.mode : 15);

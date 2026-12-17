@@ -281,7 +281,7 @@ final class ReviewOverlay {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 if (!Media.HOST.equals(r.getUrl().getHost())) return null;
                 String name = r.getUrl().getLastPathSegment();
-                File f = r.getUrl().getPathSegments().size() == 1 ? Media.file(name) : null;
+                File f = r.getUrl().getPathSegments().size() == 1 && prefs.media() ? Media.file(name) : null;
                 try {
                     if (f != null) return new WebResourceResponse(Media.mime(name), null, new FileInputStream(f));
                 } catch (java.io.IOException ignored) { }
@@ -477,7 +477,7 @@ final class ReviewOverlay {
     private void play(int from, boolean auto) {
         stopSound();
         if (from < 0 || from >= sounds.size()) return;
-        File f = Media.file(sounds.get(from));
+        File f = prefs.media() ? Media.file(sounds.get(from)) : null;
         if (f == null) {
             if (auto) play(from + 1, true);
             return;
