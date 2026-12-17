@@ -192,16 +192,21 @@ public class UnlockGateTest {
         int w = shot.getWidth(), h = shot.getHeight();
         int paper = context.getColor(R.color.paper);
         assertColor("status bar area", paper, shot.getPixel(w / 2, 4));
-        // The answer buttons fill the bottom of the screen from edge to edge, with no gaps around them.
+        // The answer buttons run from edge to edge with no gaps, and stop where the navigation bar begins.
+        assertColor("navigation bar area", paper, shot.getPixel(w * 3 / 8, h - 4));
+        android.graphics.Rect bar = device.findObject(By.text("Show answer")).getVisibleBounds();
         int button = 0xFF202124;
-        assertColor("navigation bar area", button, shot.getPixel(w * 3 / 8, h - 4));
-        assertColor("left edge of the button bar", button, shot.getPixel(2, h - 60));
-        assertColor("right edge of the button bar", button, shot.getPixel(w - 3, h - 60));
+        assertEquals("button starts at the left edge", 0, bar.left);
+        assertEquals("button ends at the right edge", w, bar.right);
+        assertColor("left edge of the button", button, shot.getPixel(2, bar.centerY()));
+        assertColor("right edge of the button", button, shot.getPixel(w - 3, bar.centerY()));
+        assertColor("bottom of the button", button, shot.getPixel(w / 2, bar.bottom - 3));
         device.findObject(By.text("Show answer")).click();
         device.wait(Until.findObject(easeButton("Good")), 10_000);
         shot = automation().takeScreenshot();
-        assertColor("Again reaches the left edge", CardHtml.color("Again"), shot.getPixel(2, h - 4));
-        assertColor("Easy reaches the right edge", CardHtml.color("Easy"), shot.getPixel(w - 3, h - 4));
+        assertColor("Again reaches the left edge", CardHtml.color("Again"), shot.getPixel(2, bar.centerY()));
+        assertColor("Easy reaches the right edge", CardHtml.color("Easy"), shot.getPixel(w - 3, bar.centerY()));
+        assertColor("navigation bar area", paper, shot.getPixel(w * 3 / 8, h - 4));
         screenshot("buttons");
         device.findObject(easeButton("Good")).click();
         assertTrue(device.wait(Until.gone(easeButton("Good")), GONE_TIMEOUT));
@@ -388,7 +393,7 @@ public class UnlockGateTest {
         long deck = deckWith("app", 2);
         enable(deck, 1);
         String settings = "com.android.deskclock";   // not Settings: Android hides other apps' overlays over that
-        prefs.setTargets(Collections.singletonList(new Prefs.Target(false, settings, "Clock", Prefs.Target.UNTIL_DONE)));
+        prefs.setTargets(Collections.singletonList(new Prefs.Target(false, settings, "Clock", Prefs.Target.UNTIL_DONE, 1)));
         String before = watcherOn(true);
         try {
             long reps = totalReps(deck);
@@ -420,7 +425,7 @@ public class UnlockGateTest {
         long deck = deckWith("tap", 2);
         enable(deck, 1);
         String settings = "com.android.deskclock";   // not Settings: Android hides other apps' overlays over that
-        prefs.setTargets(Collections.singletonList(new Prefs.Target(false, settings, "Clock", Prefs.Target.EVERY_TAP)));
+        prefs.setTargets(Collections.singletonList(new Prefs.Target(false, settings, "Clock", Prefs.Target.EVERY_TAP, 1)));
         String before = watcherOn(true);
         try {
             shell("monkey -p " + settings + " -c android.intent.category.LAUNCHER 1");
@@ -432,6 +437,9 @@ public class UnlockGateTest {
             device.wait(Until.findObject(easeButton("Easy")), 10_000).click();
             assertTrue(device.wait(Until.gone(easeButton("Easy")), GONE_TIMEOUT));
             assertNull("answering isn't itself a tap that asks again", device.wait(Until.findObject(By.text("Show answer")), 8_000));
+            device.pressHome();   // on a real phone this is a tap on the navigation bar
+            device.click(device.getDisplayWidth() / 2, device.getDisplayHeight() / 3);
+            assertNull("taps after leaving the app ask for nothing", device.wait(Until.findObject(By.text("Show answer")), 8_000));
         } finally {
             shell("settings put secure enabled_accessibility_services '" + before + "'");
             device.pressHome();

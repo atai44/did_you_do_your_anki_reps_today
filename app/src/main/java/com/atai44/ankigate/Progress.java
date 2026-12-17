@@ -28,6 +28,7 @@ final class Progress {
     static final int NEUTRAL = 0, AHEAD = 1, BEHIND = 2, FAR_BEHIND = 3;
     /** By this long after the Anki day starts, everything is expected to be done. */
     private static final long EXPECTED_DAY_MS = 20 * 60 * 60 * 1000L;
+    private static final int LEGEND_MIN_HEIGHT_DP = 100;
     private static final ExecutorService io = Executors.newSingleThreadExecutor();
 
     final List<String> names = new ArrayList<>();
@@ -181,20 +182,25 @@ final class Progress {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         int[] ids = manager.getAppWidgetIds(new ComponentName(context, ProgressWidget.class));
         if (ids.length == 0) return;
-        RemoteViews v;
-        if (p == null) {
-            v = new RemoteViews(context.getPackageName(), R.layout.progress_widget);
-            v.setTextViewText(R.id.title, "Open Anki Jail to finish setup");
-            v.setViewVisibility(R.id.bar, View.GONE);
-            v.setViewVisibility(R.id.legend, View.GONE);
-        } else {
-            v = p.views(context, R.layout.progress_widget, 0x33FFFFFF, true);
-            int[] backgrounds = {R.drawable.widget_neutral, R.drawable.widget_green, R.drawable.widget_amber, R.drawable.widget_red};
-            v.setInt(R.id.root, "setBackgroundResource", backgrounds[p.pace(System.currentTimeMillis())]);
-        }
         Intent open = context.getPackageManager().getLaunchIntentForPackage(Anki.PACKAGE);
         if (open == null) open = new Intent(context, MainActivity.class);
-        v.setOnClickPendingIntent(R.id.root, PendingIntent.getActivity(context, 2, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
-        manager.updateAppWidget(ids, v);
+        PendingIntent click = PendingIntent.getActivity(context, 2, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        for (int id : ids) {
+            RemoteViews v;
+            if (p == null) {
+                v = new RemoteViews(context.getPackageName(), R.layout.progress_widget);
+                v.setTextViewText(R.id.title, "Open Anki Jail to finish setup");
+                v.setViewVisibility(R.id.bar, View.GONE);
+                v.setViewVisibility(R.id.legend, View.GONE);
+            } else {
+                // The deck list only fits when the widget is at least two rows tall.
+                boolean tall = manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT) >= LEGEND_MIN_HEIGHT_DP;
+                v = p.views(context, R.layout.progress_widget, 0x33FFFFFF, tall);
+                int[] backgrounds = {R.drawable.widget_neutral, R.drawable.widget_green, R.drawable.widget_amber, R.drawable.widget_red};
+                v.setInt(R.id.root, "setBackgroundResource", backgrounds[p.pace(System.currentTimeMillis())]);
+            }
+            v.setOnClickPendingIntent(R.id.root, click);
+            manager.updateAppWidget(id, v);
+        }
     }
 }

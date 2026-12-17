@@ -85,7 +85,7 @@ final class ReviewOverlay {
     private boolean busy, released, answerSide;
     private Anki.Card card;
     private long shownAt;
-    private int done, goal, bottomInset;
+    private int done, goal;
     private Trigger trigger = Trigger.UNLOCK;
     private boolean canLeave;
 
@@ -180,14 +180,10 @@ final class ReviewOverlay {
         column.setOrientation(LinearLayout.VERTICAL);
         frame.addView(column);
         // Draw edge to edge (under the status and navigation bars) but keep content clear of them.
-        // The answer buttons run right to the bottom edge; only their labels stay above the navigation bar.
+        // The answer buttons run from side to side and sit directly on top of the navigation bar.
         frame.setOnApplyWindowInsetsListener((v, insets) -> {
             int[] bars = systemBars(insets);
-            column.setPadding(bars[0], bars[1], bars[2], 0);
-            bottomInset = bars[3];
-            for (int i = 0; i < buttons.getChildCount(); i++) buttons.getChildAt(i).setPadding(0, 0, 0, bottomInset);
-            buttons.getLayoutParams().height = dp(BAR_DP) + bottomInset;
-            buttons.requestLayout();
+            column.setPadding(bars[0], bars[1], bars[2], bars[3]);
             return insets;
         });
 
@@ -527,7 +523,6 @@ final class ReviewOverlay {
         b.setTextColor(Color.WHITE);
         b.setTextSize(16);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(0, 0, 0, bottomInset);
         b.setBackground(new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(0x40FFFFFF), new android.graphics.drawable.ColorDrawable(color), null));
         b.setClickable(true);

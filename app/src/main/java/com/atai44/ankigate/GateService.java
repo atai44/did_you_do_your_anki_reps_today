@@ -30,6 +30,16 @@ public class GateService extends Service {
     /** Told how a review asked for with {@link #request} ended. */
     interface Callback { void closed(ReviewOverlay.Outcome outcome); }
 
+    /** How often the progress is re-read while the screen is on, to pick up reviews done in AnkiDroid itself. */
+    private static final long REFRESH_MS = 60_000;
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            Progress.refresh(GateService.this, null);
+            main.postDelayed(this, REFRESH_MS);
+        }
+    };
+
     private ReviewOverlay overlay;
     private Callback callback;
     private Progress progress;
@@ -38,7 +48,9 @@ public class GateService extends Service {
             long now = System.currentTimeMillis();
             new Stats(GateService.this).activeAlive(now);
             if (Intent.ACTION_SHUTDOWN.equals(i.getAction())) return;
-            Progress.refresh(GateService.this, null);
+            main.removeCallbacks(tick);
+            if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) return;
+            tick.run();
             // USER_PRESENT means the lock screen was passed. Phones with no lock screen
             // never send it, so for those the screen turning on counts as the unlock.
             if (Intent.ACTION_USER_PRESENT.equals(i.getAction()) || !getSystemService(KeyguardManager.class).isKeyguardLocked()) {
@@ -86,6 +98,7 @@ public class GateService extends Service {
         });
         IntentFilter filter = new IntentFilter(Intent.ACTION_USER_PRESENT);
         filter.addAction(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
         filter.addAction(Intent.ACTION_SHUTDOWN);
         registerReceiver(events, filter);
         instance = this;
@@ -98,7 +111,8 @@ public class GateService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         goForeground();
-        Progress.refresh(this, null);
+        main.removeCallbacks(tick);
+        if (getSystemService(android.os.PowerManager.class).isInteractive()) tick.run();
         Prefs prefs = new Prefs(this);
         if (intent != null && ACTION_SHOW.equals(intent.getAction())) {
             Trigger trigger = Trigger.valueOf(intent.getStringExtra(EXTRA_TRIGGER));
@@ -158,6 +172,7 @@ public class GateService extends Service {
 
     @Override public void onDestroy() {
         instance = null;
+        main.removeCallbacks(tick);
         unregisterReceiver(events);
         overlay.release();
         new Stats(this).activeAlive(System.currentTimeMillis());

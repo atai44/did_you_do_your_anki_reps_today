@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.text.InputType;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -31,7 +32,6 @@ public class MainActivity extends Activity {
     private static final int[] CARD_COUNTS = {1, 3, 5, 10};
     private static final int[] REMIND_MINUTES = {0, 15, 30, 60, 120, 240};
     private static final String[] REMIND_LABELS = {"Off", "Every 15 min", "Every 30 min", "Every hour", "Every 2 hours", "Every 4 hours"};
-    private static final int[] TARGET_MODES = {5, 15, 30, 60, Prefs.Target.EVERY_TAP, Prefs.Target.UNTIL_DONE};
     private Anki anki;
     private Prefs prefs;
     private LinearLayout root;
@@ -180,16 +180,27 @@ public class MainActivity extends Activity {
             Prefs.Target t = list.get(i);
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
+            ImageView icon = new ImageView(this);
+            icon.setImageDrawable(Icons.of(this, t.site, t.id, t.label, this::draw));
+            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+            iconLp.rightMargin = dp(12);
+            row.addView(icon, iconLp);
             TextView name = new TextView(this);
-            name.setText(t.label + ": " + t.modeLabel());
+            name.setText(t.label + "\n" + t.modeLabel());
             name.setTextSize(16);
             name.setTextColor(getColor(R.color.ink));
+            name.setPadding(0, dp(6), 0, dp(6));
+            name.setOnClickListener(v -> editRule(t));   // tap a rule to change it
             row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
             row.addView(small("✕", "Remove", true, () -> { list.remove(at); prefs.setTargets(list); draw(); }));
             root.addView(row);
         }
         if (!list.isEmpty() && !WatchService.enabled(this)) {
             action("Allow Anki Jail to see the open app", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+            // Android blocks this switch for apps installed from a file until it's allowed on the app's info page.
+            text("If Android says \"Restricted setting\": open App info below, tap ⋮ at the top right, choose \"Allow restricted settings\", then try again.", 14)
+                    .setTextColor(getColor(R.color.muted));
+            action("App info", () -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
         }
         LinearLayout row = new LinearLayout(this);
         Button app = new Button(this);
@@ -215,10 +226,20 @@ public class MainActivity extends Activity {
             choices.add(new String[] {r.loadLabel(pm).toString(), pkg});
         }
         choices.sort((a, b) -> a[0].compareToIgnoreCase(b[0]));
-        String[] labels = new String[choices.size()];
-        for (int i = 0; i < labels.length; i++) labels[i] = choices.get(i)[0];
+        ArrayAdapter<String[]> adapter = new ArrayAdapter<String[]>(this, android.R.layout.simple_list_item_1, choices) {
+            @Override public View getView(int position, View convert, android.view.ViewGroup parent) {
+                TextView v = (TextView) super.getView(position, convert, parent);
+                String[] choice = getItem(position);
+                v.setText(choice[0]);
+                android.graphics.drawable.Drawable icon = Icons.of(MainActivity.this, false, choice[1], choice[0], null);
+                icon.setBounds(0, 0, dp(32), dp(32));
+                v.setCompoundDrawablesRelative(icon, null, null, null);
+                v.setCompoundDrawablePadding(dp(16));
+                return v;
+            }
+        };
         new AlertDialog.Builder(this).setTitle("App")
-                .setItems(labels, (d, which) -> pickMode(false, choices.get(which)[1], choices.get(which)[0]))
+                .setAdapter(adapter, (d, which) -> editRule(new Prefs.Target(false, choices.get(which)[1], choices.get(which)[0], 15, 1)))
                 .show();
     }
 
@@ -230,27 +251,81 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Website").setView(input)
                 .setPositiveButton("Next", (d, w) -> {
                     String domain = WatchService.domain(input.getText().toString());
-                    if (!domain.isEmpty()) pickMode(true, domain, domain);
+                    if (!domain.isEmpty()) editRule(new Prefs.Target(true, domain, domain, 15, 1));
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
-    private void pickMode(boolean site, String id, String label) {
-        String[] labels = new String[TARGET_MODES.length];
-        for (int i = 0; i < labels.length; i++) {
-            String m = new Prefs.Target(site, id, label, TARGET_MODES[i]).modeLabel();
-            labels[i] = "Review " + m;
-        }
-        new AlertDialog.Builder(this).setTitle(label)
-                .setItems(labels, (d, which) -> {
+    /** Asks when to review and how many cards, for a new rule or an existing one. */
+    private void editRule(Prefs.Target t) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(24), dp(8), dp(24), 0);
+        Spinner mode = new Spinner(this);
+        mode.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[] {"Every few minutes", "Every tap", "Until reviews are done"}));
+        mode.setSelection(t.mode == Prefs.Target.EVERY_TAP ? 1 : t.mode == Prefs.Target.UNTIL_DONE ? 2 : 0);
+        form.addView(mode);
+        EditText minutes = number(form, "Minutes between reviews", t.mode > 0 ? t.mode : 15);
+        EditText cards = number(form, "Cards per review", t.cards);
+        mode.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                // Greyed out where it doesn't apply: only the timed mode has minutes, and "until done" takes every card.
+                enable(minutes, pos == 0);
+                enable(cards, pos != 2);
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) { }
+        });
+        new AlertDialog.Builder(this).setTitle(t.label).setView(form)
+                .setPositiveButton("Save", (d, w) -> {
+                    int pos = mode.getSelectedItemPosition();
+                    int m = pos == 1 ? Prefs.Target.EVERY_TAP : pos == 2 ? Prefs.Target.UNTIL_DONE : Math.max(1, parse(minutes, 15));
                     List<Prefs.Target> list = prefs.targets();
-                    list.removeIf(t -> t.site == site && t.id.equals(id));
-                    list.add(new Prefs.Target(site, id, label, TARGET_MODES[which]));
+                    Prefs.Target saved = new Prefs.Target(t.site, t.id, t.label, m, parse(cards, 1));
+                    boolean replaced = false;
+                    for (int i = 0; i < list.size(); i++) {
+                        if (list.get(i).site == t.site && list.get(i).id.equals(t.id)) { list.set(i, saved); replaced = true; }
+                    }
+                    if (!replaced) list.add(saved);
                     prefs.setTargets(list);
                     draw();
                 })
+                .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    private EditText number(LinearLayout form, String label, int value) {
+        TextView caption = new TextView(this);
+        caption.setText(label);
+        caption.setTextSize(13);
+        caption.setPadding(0, dp(12), 0, 0);
+        form.addView(caption);
+        EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setSingleLine(true);
+        input.setText(Integer.toString(value));
+        input.setTag(caption);
+        form.addView(input);
+        return input;
+    }
+
+    private static void enable(EditText input, boolean on) {
+        input.setEnabled(on);
+        input.setAlpha(on ? 1f : 0.38f);
+        ((View) input.getTag()).setAlpha(on ? 1f : 0.38f);
+    }
+
+    private static int parse(EditText input, int fallback) {
+        try {
+            return Math.min(999, Math.max(1, Integer.parseInt(input.getText().toString().trim())));
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
     }
 
     /** Decks in priority order, each with up / down / remove, then a picker to add another. */

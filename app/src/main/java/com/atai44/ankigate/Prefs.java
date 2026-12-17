@@ -59,10 +59,15 @@ final class Prefs {
         final String label;
         /** Minutes between reviews, or EVERY_TAP, or UNTIL_DONE. */
         final int mode;
-        Target(boolean site, String id, String label, int mode) { this.site = site; this.id = id; this.label = label; this.mode = mode; }
+        /** Cards per review (not used by UNTIL_DONE). */
+        final int cards;
+        Target(boolean site, String id, String label, int mode, int cards) {
+            this.site = site; this.id = id; this.label = label; this.mode = mode; this.cards = Math.max(1, cards);
+        }
 
         String modeLabel() {
-            return mode == EVERY_TAP ? "every tap" : mode == UNTIL_DONE ? "until reviews are done" : "every " + mode + " min";
+            if (mode == UNTIL_DONE) return "until reviews are done";
+            return cards + (cards == 1 ? " card " : " cards ") + (mode == EVERY_TAP ? "every tap" : "every " + mode + " min");
         }
     }
 
@@ -70,7 +75,10 @@ final class Prefs {
         ArrayList<Target> out = new ArrayList<>();
         for (String line : p.getString("targets", "").split("\n")) {
             String[] f = line.split("\t");
-            if (f.length == 4) out.add(new Target(f[0].equals("site"), f[1], f[2], Integer.parseInt(f[3])));
+            if (f.length < 4) continue;
+            try {
+                out.add(new Target(f[0].equals("site"), f[1], f[2], Integer.parseInt(f[3]), f.length > 4 ? Integer.parseInt(f[4]) : 1));
+            } catch (NumberFormatException ignored) { }
         }
         return out;
     }
@@ -79,7 +87,7 @@ final class Prefs {
         StringBuilder raw = new StringBuilder();
         for (Target t : targets) {
             raw.append(t.site ? "site" : "app").append('\t').append(t.id).append('\t')
-                    .append(t.label.replace('\t', ' ').replace('\n', ' ')).append('\t').append(t.mode).append('\n');
+                    .append(t.label.replace('\t', ' ').replace('\n', ' ')).append('\t').append(t.mode).append('\t').append(t.cards).append('\n');
         }
         p.edit().putString("targets", raw.toString()).apply();
     }

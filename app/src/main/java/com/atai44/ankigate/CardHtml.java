@@ -23,9 +23,9 @@ final class CardHtml {
                 + "body.night_mode{color:white;background-color:black}.nightMode .latex{filter:invert(100%)}"
                 + ".replay-button{display:inline-block;text-decoration:none;font-size:1.2em;padding:.1em .3em;color:inherit}</style>"
                 + "<style>" + (css == null ? "" : css) + "</style>"
-                // A picture that can't be loaded shows a marker instead of a broken image.
+                // A picture that can't be loaded is dropped instead of showing a broken image.
                 + "<script>addEventListener('error',function(e){var t=e.target;if(t&&t.tagName==='IMG'){"
-                + "t.replaceWith(document.createTextNode('[image]'))}},true);</script>"
+                + "t.remove()}},true);</script>"
                 + "</head><body class=\"" + bodyClass + "\"><div id=\"content\" dir=\"auto\"><div id=\"qa\">"
                 + playButtons(html)
                 + "</div></div>"
@@ -88,7 +88,7 @@ final class CardHtml {
     /**
      * Fallback only (if the WebView is unavailable or its renderer dies): turns the card
      * HTML into the simple HTML a TextView can show:
-     * drops styles, scripts and audio tags, shows furigana as base(reading), marks images
+     * drops styles, scripts and audio tags, shows furigana as base(reading), drops images
      * and turns the answer divider into a line.
      */
     static String clean(String html) {
@@ -98,7 +98,7 @@ final class CardHtml {
                 .replaceAll("\\[(?:sound|anki:play):[^\\]]*\\]", "")
                 .replaceAll("(?is)<rp\\b[^>]*>.*?</rp\\s*>", "")
                 .replaceAll("(?is)<rt\\b[^>]*>(.*?)</rt\\s*>", "($1)")
-                .replaceAll("(?i)<img\\b[^>]*>", "[image]")
+                .replaceAll("(?i)<img\\b[^>]*>", "")
                 .replaceAll("(?i)<hr\\b[^>]*>", "<br>――――<br>")
                 .trim();
     }

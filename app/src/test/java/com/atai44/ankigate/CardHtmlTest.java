@@ -26,8 +26,8 @@ public class CardHtmlTest {
         assertEquals("<ruby>漢字(かんじ)</ruby>", CardHtml.clean("<ruby>漢字<rp>(</rp><rt>かんじ</rt><rp>)</rp></ruby>"));
     }
 
-    @Test public void imagesAreMarkedAndDividerIsALine() {
-        assertEquals("[image]<br>――――<br>back", CardHtml.clean("<img src=\"a.png\"><hr id=answer>back"));
+    @Test public void imagesAreDroppedAndDividerIsALine() {
+        assertEquals("<br>――――<br>back", CardHtml.clean("<img src=\"a.png\"><hr id=answer>back"));
     }
 
     @Test public void pageMatchesAnkiDroidsCardPage() {

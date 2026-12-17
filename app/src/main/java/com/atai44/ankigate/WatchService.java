@@ -29,7 +29,7 @@ public class WatchService extends AccessibilityService {
     private static final String[] URL_BARS = {"url_bar", "mozac_browser_toolbar_url_view", "location_bar_edit_text", "omnibarTextInput", "url_field"};
     /** After finding nothing due, don't ask AnkiDroid again for this long. */
     private static final long QUIET_MS = 60_000;
-    private static final long TAP_DELAY_MS = 350;
+    private static final long TAP_DELAY_MS = 700;
     private static final long RETRY_MS = 3_000;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -55,17 +55,25 @@ public class WatchService extends AccessibilityService {
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        look();
+        check();
+    }
+
+    /**
+     * Notes which app is in front and, in a browser, which site. Returns the package in front
+     * right now, or null if that is our own review, the notification shade or unknown (those
+     * sit on top of the app; they don't mean it was left).
+     */
+    private String look() {
         List<Prefs.Target> targets = prefs.targets();
         if (targets.isEmpty()) {   // nothing to watch for: don't look at the screen at all
             foreground = site = "";
-            check();
-            return;
+            return null;
         }
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null || root.getPackageName() == null) return;
+        if (root == null || root.getPackageName() == null) return null;
         String pkg = root.getPackageName().toString();
-        // Our own review and the notification shade sit on top of the app; they don't mean it was left.
-        if (pkg.equals(getPackageName()) || pkg.equals("com.android.systemui")) return;
+        if (pkg.equals(getPackageName()) || pkg.equals("com.android.systemui")) return null;
         if (!pkg.equals(foreground)) {
             foreground = pkg;
             site = "";
@@ -74,7 +82,7 @@ public class WatchService extends AccessibilityService {
         for (Prefs.Target t : targets) sites |= t.site;
         String shown = sites ? address(root, pkg) : null;
         if (shown != null) site = shown;
-        check();
+        return pkg;
     }
 
     @Override public void onInterrupt() { }
@@ -127,7 +135,7 @@ public class WatchService extends AccessibilityService {
     }
 
     private static boolean same(Prefs.Target a, Prefs.Target b) {
-        return a == b || (a != null && b != null && a.site == b.site && a.id.equals(b.id) && a.mode == b.mode);
+        return a == b || (a != null && b != null && a.site == b.site && a.id.equals(b.id) && a.mode == b.mode && a.cards == b.cards);
     }
 
     /** Decides whether the app or site in front owes a review right now. */
@@ -152,7 +160,7 @@ public class WatchService extends AccessibilityService {
         } else if (t.mode > 0) {
             Long last = lastReview.get(key(t));
             long due = last == null ? now : last + t.mode * 60_000L;
-            if (now >= due) review(t, prefs.cardsPerUnlock());
+            if (now >= due) review(t, t.cards);
             else main.postDelayed(check, due - now);
         }
     }
@@ -178,7 +186,7 @@ public class WatchService extends AccessibilityService {
         if (!asked && t.mode != Prefs.Target.EVERY_TAP) main.postDelayed(check, RETRY_MS);
     }
 
-    /** Gets out of the app (Home), or off the site (Back until it's gone, then Home if it's still there). */
+    /** Gets out of the app (Home), or off the site (Back until no listed site is showing, then Home if one still is). */
     private void leave(Prefs.Target t) {
         if (!t.site) {
             performGlobalAction(GLOBAL_ACTION_HOME);
@@ -188,16 +196,18 @@ public class WatchService extends AccessibilityService {
         int[] tries = {0};
         main.postDelayed(new Runnable() {
             @Override public void run() {
-                AccessibilityNodeInfo root = getRootInActiveWindow();
-                String shown = root == null || root.getPackageName() == null ? null : address(root, root.getPackageName().toString());
-                if (shown != null) site = shown;
-                if (!onSite(site, t.id)) {
+                look();
+                // Back may land on another listed site; keep going until none of them is showing.
+                Prefs.Target on = match();
+                if (on == null || !on.site) {
                     leaving = false;
-                } else if (tries[0]++ < 4) {
+                    check();
+                } else if (tries[0]++ < 6) {
                     performGlobalAction(GLOBAL_ACTION_BACK);
                     main.postDelayed(this, 700);
                 } else {
                     leaving = false;
+                    active = on;
                     pass = true;   // Home leaves the tab open; don't trap the user in a loop on the way out
                     performGlobalAction(GLOBAL_ACTION_HOME);
                 }
@@ -220,7 +230,10 @@ public class WatchService extends AccessibilityService {
         View v = new View(this);
         v.setOnTouchListener((view, e) -> {
             // Taps on the review itself (answering a card) don't count.
-            if (e.getActionMasked() == MotionEvent.ACTION_OUTSIDE && !GateService.reviewing()) main.postDelayed(this::tapped, TAP_DELAY_MS);
+            if (e.getActionMasked() == MotionEvent.ACTION_OUTSIDE && !GateService.reviewing()) {
+                main.removeCallbacks(tapped);
+                main.postDelayed(tapped, TAP_DELAY_MS);
+            }
             return false;
         });
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(0, 0,
@@ -234,9 +247,18 @@ public class WatchService extends AccessibilityService {
         } catch (RuntimeException ignored) { }
     }
 
+    private final Runnable tapped = this::tapped;
+
+    /**
+     * Runs a moment after a tap. The tap may have been Home, Back or a swipe out of the app,
+     * so look again first: it only counts if the app or site is still in front.
+     */
     private void tapped() {
+        String front = look();
+        check();
         Prefs.Target t = active;
+        if (front == null || !front.equals(foreground)) return;
         if (t == null || t.mode != Prefs.Target.EVERY_TAP || pass || leaving || SystemClock.elapsedRealtime() < quietUntil) return;
-        review(t, 1);
+        review(t, t.cards);
     }
 }
