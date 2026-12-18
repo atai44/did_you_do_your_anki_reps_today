@@ -95,6 +95,8 @@ final class ReviewOverlay {
         Pending(Anki.Card card, int ease, long millis, Trigger trigger) { this.card = card; this.ease = ease; this.millis = millis; this.trigger = trigger; }
     }
     private Pending pending;
+    /** The deck (as in the priority list) with one card answered here that AnkiDroid doesn't know about yet; 0 if none. */
+    static volatile long held;
     /** The card to show after the current one, fetched while the current one is being read. */
     private Anki.Card upNext;
     private boolean upNextReady, waitingForNext;
@@ -437,8 +439,13 @@ final class ReviewOverlay {
         android.text.SpannableStringBuilder out = new android.text.SpannableStringBuilder();
         int[] colors = night ? new int[] {0xFF64B5F6, 0xFFE57373, 0xFF81C784} : new int[] {0xFF1565C0, 0xFFC62828, 0xFF2E7D32};
         int[] counts = c.counts.clone();
-        // An answer not yet handed to AnkiDroid is still in its numbers.
-        if (pending != null && pending.card.deckId == c.deckId && counts[pending.card.kind] > 0) counts[pending.card.kind]--;
+        // The numbers were read before these cards' answers reached AnkiDroid: take them off here.
+        // A card graded Again stays to be learned.
+        for (Anki.Card earlier : c.uncounted) {
+            if (earlier == null || earlier.ease == 0 || earlier.fromDeck != c.fromDeck) continue;
+            if (counts[earlier.kind] > 0) counts[earlier.kind]--;
+            if (earlier.ease == 1) counts[1]++;
+        }
         for (int i = 0; i < 3; i++) {
             int at = out.length();
             out.append(Integer.toString(counts[i]));
@@ -479,7 +486,10 @@ final class ReviewOverlay {
         stopSound();
         long millis = shownAt == 0 ? 0 : Math.min(SystemClock.elapsedRealtime() - shownAt, 60_000);
         Pending earlier = pending;
+        card.ease = ease;
         pending = new Pending(card, ease, millis, trigger);
+        held = ease == 1 ? 0 : card.fromDeck;
+        listener.answered();   // the widget and notification count it straight away
         if (earlier != null) save(earlier);
         done++;
         if (upNextReady) {
@@ -501,8 +511,11 @@ final class ReviewOverlay {
     private void undo() {
         if (pending == null || busy) return;
         Anki.Card again = pending.card;
+        again.ease = 0;
         trigger = pending.trigger;
         pending = null;
+        held = 0;
+        listener.answered();
         removeUndoPill();
         done = Math.max(0, done - 1);
         if (root == null) {   // the session had already closed
@@ -526,6 +539,7 @@ final class ReviewOverlay {
             String error = null;
             try {
                 anki.answer(p.card, p.ease, p.millis);
+                if (pending == null) held = 0;
                 stats.recordAnswer(p.trigger, p.millis);
             } catch (RuntimeException e) {
                 error = e.getMessage() == null || e.getMessage().isEmpty() ? "Couldn't save the answer in AnkiDroid." : e.getMessage();
@@ -551,8 +565,8 @@ final class ReviewOverlay {
         TextView pill = new TextView(context);
         pill.setText("Undo");
         pill.setTextColor(Color.WHITE);
-        pill.setTextSize(15);
-        pill.setPadding(dp(24), dp(12), dp(24), dp(12));
+        pill.setTextSize(14);
+        pill.setPadding(dp(16), dp(8), dp(16), dp(8));
         android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
         shape.setColor(0xE6323232);
         shape.setCornerRadius(dp(24));
@@ -560,8 +574,10 @@ final class ReviewOverlay {
         pill.setOnClickListener(v -> undo());
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, android.graphics.PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        lp.y = dp(96);
+        // Top right, just under the status bar: out of the way of the home screen and whatever app is open.
+        lp.gravity = Gravity.TOP | Gravity.END;
+        lp.x = dp(12);
+        lp.y = dp(40);
         try {
             wm.addView(pill, lp);
             undoPill = pill;

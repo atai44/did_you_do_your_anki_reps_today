@@ -73,9 +73,12 @@ final class Progress {
             }
             for (Anki.Deck d : decks) {
                 p.names.add(d.name.substring(d.name.lastIndexOf("::") + 1).replace(":", ""));
-                p.remaining.add(d.due(excludeNew));
+                // An answer held back for Undo isn't in AnkiDroid's numbers yet, but it is done.
+                int heldHere = ReviewOverlay.held == d.id && d.due(excludeNew) > 0 ? 1 : 0;
+                int did = anki.doneToday(d);
+                p.remaining.add(d.due(excludeNew) - heldHere);
                 p.colors.add(prefs.deckColor(d.id));
-                p.done.add(anki.doneToday(d));
+                p.done.add(did < 0 ? did : did + heldHere);
             }
             Stats stats = new Stats(context);
             long now = System.currentTimeMillis();

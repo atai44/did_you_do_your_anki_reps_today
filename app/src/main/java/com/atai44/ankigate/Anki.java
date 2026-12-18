@@ -54,6 +54,12 @@ final class Anki {
         int[] counts = new int[3];
         /** Which of those three this card is: 0 new, 1 learning, 2 review. */
         int kind = 2;
+        /** The deck it was asked from (the one in the priority list; its own deck may be a subdeck of that). */
+        long fromDeck;
+        /** The grade given in Anki Jail, 0 while unanswered. */
+        int ease;
+        /** Cards shown before it whose answers AnkiDroid hadn't been given when {@link #counts} were read. */
+        Card[] uncounted = new Card[0];
         boolean same(Card other) { return other != null && other.noteId == noteId && other.ord == ord; }
         Card(long noteId, int ord, int buttons, String[] nextTimes, String question, String answer, String css,
                 long deckId, String deckName, long reps) {
@@ -154,6 +160,8 @@ final class Anki {
             Card card = new Card(noteId, ord, (Integer) queue.get(i)[2], (String[]) queue.get(i)[3], question, answer, css(noteId),
                     cardDeck, d == null ? "" : d.name, reps, i == 0);
             card.kind = kind;
+            card.fromDeck = deck == null ? cardDeck : deck.id;
+            card.uncounted = skip;
             if (deck != null) card.counts = new int[] {excludeNew ? 0 : deck.fresh, deck.learning, deck.seen - deck.learning};
             return card;
         }
