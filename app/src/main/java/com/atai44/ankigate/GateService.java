@@ -21,7 +21,7 @@ import android.os.SystemClock;
  * its notification.
  */
 public class GateService extends Service {
-    private static final String ACTION_SHOW = "com.atai44.ankigate.SHOW", EXTRA_TRIGGER = "trigger";
+    private static final String ACTION_SHOW = "com.atai44.ankigate.SHOW", ACTION_UNDO = "com.atai44.ankigate.UNDO", EXTRA_TRIGGER = "trigger";
     private static final String CHANNEL = "progress";
 
     /** The running service, for the other parts of the app that live in this process. */
@@ -67,6 +67,11 @@ public class GateService extends Service {
     /** Shows a review now, whether or not Anki Jail is on. */
     static void show(Context context, Trigger trigger) {
         context.startForegroundService(new Intent(context, GateService.class).setAction(ACTION_SHOW).putExtra(EXTRA_TRIGGER, trigger.name()));
+    }
+
+    /** Takes back the last answer of the session that just finished, while that is still possible. */
+    static void undo(Context context) {
+        context.startForegroundService(new Intent(context, GateService.class).setAction(ACTION_UNDO));
     }
 
     static void stop(Context context) {
@@ -115,7 +120,10 @@ public class GateService extends Service {
         main.removeCallbacks(tick);
         if (getSystemService(android.os.PowerManager.class).isInteractive()) tick.run();
         Prefs prefs = new Prefs(this);
-        if (intent != null && ACTION_SHOW.equals(intent.getAction())) {
+        if (intent != null && ACTION_UNDO.equals(intent.getAction())) {
+            overlay.undoLast();
+            Progress.refresh(this, null);
+        } else if (intent != null && ACTION_SHOW.equals(intent.getAction())) {
             Trigger trigger = Trigger.valueOf(intent.getStringExtra(EXTRA_TRIGGER));
             int cards = trigger == Trigger.NOTIFICATION ? prefs.remindCards() : trigger == Trigger.WIDGET ? prefs.widgetCards() : prefs.cardsPerUnlock();
             overlay.show(trigger, cards, false, trigger == Trigger.MANUAL);
@@ -142,7 +150,7 @@ public class GateService extends Service {
     void showProgress(Progress p) {
         progress = p;
         if (instance != this) return;
-        if (p.remaining() == 0 && overlay.idle()) {
+        if (p.remaining() == 0 && overlay.idle() && !overlay.canUndo()) {
             // Nothing left today: no notification. An alarm looks now and then for cards coming due.
             if (foreground) main.post(() -> {
                 stopForeground(STOP_FOREGROUND_REMOVE);
@@ -166,6 +174,8 @@ public class GateService extends Service {
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setOnlyAlertOnce(true)
                 .setOngoing(true);
+        // For a little while after a session, its last answer can be taken back from here.
+        if (overlay != null && overlay.canUndo()) b.addAction(new Notification.Action.Builder(null, "Undo", ReviewActivity.undoIntent(this)).build());
         Progress p = progress;
         if (p == null) return b.setContentTitle("Anki Jail is on").build();
         return b.setStyle(new Notification.DecoratedCustomViewStyle())

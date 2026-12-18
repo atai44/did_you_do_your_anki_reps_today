@@ -113,26 +113,22 @@ public class UnlockGateTest {
     @Test public void undoTakesBackTheLastAnswer() throws Exception {
         long deck = deckWith("undo", 2);
         enable(deck, 1);
-        ReviewOverlay.UNDO_MS = 30_000;   // the emulator is too slow to catch the usual few seconds
         long before = totalReps(deck);
 
         unlock();
         assertNotNull(device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
         device.findObject(By.text("Show answer")).click();
         device.wait(Until.findObject(easeButton("Again")), 10_000).click();
-        UiObject2 undo = device.wait(Until.findObject(By.text("Undo")), 20_000);
-        assertNotNull("Undo is offered once the session closes", undo);
-        undo.click();
+        assertTrue(device.wait(Until.gone(easeButton("Again")), GONE_TIMEOUT));
+        GateService.undo(context);   // what the notification's Undo button does
         assertNotNull("the card is back", device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
-        Thread.sleep(ReviewOverlay.UNDO_MS + 2_000);
+        Thread.sleep(5_000);
         assertEquals("the answer taken back never reached AnkiDroid", before, totalReps(deck));
 
         device.findObject(By.text("Show answer")).click();
         device.wait(Until.findObject(easeButton("Good")), 10_000).click();
         assertTrue(device.wait(Until.gone(easeButton("Good")), GONE_TIMEOUT));
         assertEquals("the second answer is the one recorded", before + 1, settledReps(deck, before + 1));
-        assertTrue("Undo goes away by itself", device.wait(Until.gone(By.text("Undo")), ReviewOverlay.UNDO_MS + 10_000));
-        ReviewOverlay.UNDO_MS = 4_000;
     }
 
     @Test public void cardsPerUnlockAreAllRequired() throws Exception {

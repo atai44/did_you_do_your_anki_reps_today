@@ -94,17 +94,22 @@ final class ReviewOverlay {
         final Anki.Card card; final int ease; final long millis; final Trigger trigger;
         Pending(Anki.Card card, int ease, long millis, Trigger trigger) { this.card = card; this.ease = ease; this.millis = millis; this.trigger = trigger; }
     }
-    private Pending pending;
+    private volatile Pending pending;
     /** The deck (as in the priority list) with one card answered here that AnkiDroid doesn't know about yet; 0 if none. */
     static volatile long held;
     /** The card to show after the current one, fetched while the current one is being read. */
     private Anki.Card upNext;
     private boolean upNextReady, waitingForNext;
     private TextView undo;
-    private View undoPill;
-    private final Runnable pillTimeout = this::flush;
-    /** How long Undo stays on screen after the last card of a session. */
-    static long UNDO_MS = 4_000;   // not final: tests on a slow emulator lengthen it
+    private final Runnable undoTimeout = this::flush;
+    /** How long the last answer of a session can still be taken back (from the notification). */
+    static final long UNDO_MS = 30_000;
+
+    /** True while a finished session's last answer can still be taken back. */
+    boolean canUndo() { return pending != null && root == null && !busy; }
+
+    /** Takes that answer back and shows its card again. */
+    void undoLast() { if (canUndo()) undo(); }
     private int done, goal;
     private Trigger trigger = Trigger.UNLOCK;
     private boolean canLeave;
@@ -190,7 +195,7 @@ final class ReviewOverlay {
         upNext = null;
         upNextReady = waitingForNext = false;
         // Finished normally: leave a moment to take the last answer back. Otherwise save it now.
-        if (outcome == Outcome.DONE && pending != null && !released) showUndoPill();
+        if (outcome == Outcome.DONE && pending != null && !released) main.postDelayed(undoTimeout, UNDO_MS);
         else flush();
         listener.closed(trigger, outcome);
     }
@@ -516,7 +521,7 @@ final class ReviewOverlay {
         pending = null;
         held = 0;
         listener.answered();
-        removeUndoPill();
+        main.removeCallbacks(undoTimeout);
         done = Math.max(0, done - 1);
         if (root == null) {   // the session had already closed
             if (released || !Settings.canDrawOverlays(context)) return;
@@ -528,7 +533,7 @@ final class ReviewOverlay {
 
     /** Hands the held answer, if any, to AnkiDroid. */
     private void flush() {
-        removeUndoPill();
+        main.removeCallbacks(undoTimeout);
         Pending p = pending;
         pending = null;
         if (p != null) save(p);
@@ -557,40 +562,6 @@ final class ReviewOverlay {
             });
         };
         try { io.execute(work); } catch (java.util.concurrent.RejectedExecutionException e) { new Thread(work).start(); }
-    }
-
-    /** A small "Undo" at the bottom of the screen for a few seconds after a session's last card. */
-    private void showUndoPill() {
-        removeUndoPill();
-        TextView pill = new TextView(context);
-        pill.setText("Undo");
-        pill.setTextColor(Color.WHITE);
-        pill.setTextSize(14);
-        pill.setPadding(dp(16), dp(8), dp(16), dp(8));
-        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
-        shape.setColor(0xE6323232);
-        shape.setCornerRadius(dp(24));
-        pill.setBackground(shape);
-        pill.setOnClickListener(v -> undo());
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, android.graphics.PixelFormat.TRANSLUCENT);
-        // Top right, just under the status bar: out of the way of the home screen and whatever app is open.
-        lp.gravity = Gravity.TOP | Gravity.END;
-        lp.x = dp(12);
-        lp.y = dp(40);
-        try {
-            wm.addView(pill, lp);
-            undoPill = pill;
-            main.postDelayed(pillTimeout, UNDO_MS);
-        } catch (RuntimeException e) {
-            flush();
-        }
-    }
-
-    private void removeUndoPill() {
-        main.removeCallbacks(pillTimeout);
-        if (undoPill != null) try { wm.removeViewImmediate(undoPill); } catch (RuntimeException ignored) { }
-        undoPill = null;
     }
 
     /** Skip only works if held for SKIP_HOLD_MS; a ring fills while holding and letting go starts over. */
