@@ -116,6 +116,22 @@ public class MainActivity extends Activity {
 
         header("Cards");
         toggle("Show intervals", prefs.showIntervals(), prefs::setShowIntervals);
+        String[] grades = {"Again", "Hard", "Good", "Easy"};
+        boolean[] offered = prefs.answerButtons();
+        StringBuilder shown = new StringBuilder();
+        for (int i = 0; i < 4; i++) if (offered[i]) shown.append(shown.length() == 0 ? "" : ", ").append(grades[i]);
+        row("Answer buttons", shown.toString(), null, () -> {
+            boolean[] choice = prefs.answerButtons();
+            AlertDialog picker = new AlertDialog.Builder(this).setTitle("Answer buttons")
+                    .setMultiChoiceItems(grades, choice, (d, which, on) -> {
+                        choice[which] = on;
+                        boolean any = choice[0] || choice[1] || choice[2] || choice[3];
+                        ((AlertDialog) d).getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(any);
+                    })
+                    .setPositiveButton("Save", (d, w) -> { prefs.setAnswerButtons(choice); draw(); })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+        });
         toggle("Exclude new cards", prefs.excludeNew(), on -> { prefs.setExcludeNew(on); Progress.refresh(this, null); });
         media();
         if (!Anki.refreshesAfterOutsideAnswers(anki.version())) {

@@ -89,7 +89,7 @@ public class UnlockGateTest {
 
         unlock();
         assertNotNull("card should cover the screen after unlock", device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
-        assertTrue("the card's deck is named", device.hasObject(By.textStartsWith("GateTest::unlock")));
+        assertTrue("the card's deck is named", device.hasObject(By.textContains("GateTest::unlock")));
         assertTrue("question text should render", device.wait(Until.hasObject(By.textContains("Question unlock")), RENDER_TIMEOUT));
         screenshot("1-question");
 
@@ -106,8 +106,33 @@ public class UnlockGateTest {
 
         assertTrue("overlay should close after the review", device.wait(Until.gone(By.text("Show answer")), GONE_TIMEOUT));
         assertTrue(device.wait(Until.gone(easeButton("Good")), GONE_TIMEOUT));
-        assertEquals("AnkiDroid should have recorded exactly one review", before + 1, totalReps(deck));
+        assertEquals("AnkiDroid should have recorded exactly one review", before + 1, settledReps(deck, before + 1));
         assertEquals("and Anki Jail counts it as an unlock review", counted + 1, new Stats(context).answered(Trigger.UNLOCK));
+    }
+
+    @Test public void undoTakesBackTheLastAnswer() throws Exception {
+        long deck = deckWith("undo", 2);
+        enable(deck, 1);
+        ReviewOverlay.UNDO_MS = 30_000;   // the emulator is too slow to catch the usual few seconds
+        long before = totalReps(deck);
+
+        unlock();
+        assertNotNull(device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
+        device.findObject(By.text("Show answer")).click();
+        device.wait(Until.findObject(easeButton("Again")), 10_000).click();
+        UiObject2 undo = device.wait(Until.findObject(By.text("Undo")), 20_000);
+        assertNotNull("Undo is offered once the session closes", undo);
+        undo.click();
+        assertNotNull("the card is back", device.wait(Until.findObject(By.text("Show answer")), SHOW_TIMEOUT));
+        Thread.sleep(ReviewOverlay.UNDO_MS + 2_000);
+        assertEquals("the answer taken back never reached AnkiDroid", before, totalReps(deck));
+
+        device.findObject(By.text("Show answer")).click();
+        device.wait(Until.findObject(easeButton("Good")), 10_000).click();
+        assertTrue(device.wait(Until.gone(easeButton("Good")), GONE_TIMEOUT));
+        assertEquals("the second answer is the one recorded", before + 1, settledReps(deck, before + 1));
+        assertTrue("Undo goes away by itself", device.wait(Until.gone(By.text("Undo")), ReviewOverlay.UNDO_MS + 10_000));
+        ReviewOverlay.UNDO_MS = 4_000;
     }
 
     @Test public void cardsPerUnlockAreAllRequired() throws Exception {
@@ -124,7 +149,7 @@ public class UnlockGateTest {
             device.wait(Until.gone(By.textEndsWith(i + " / 2")), GONE_TIMEOUT);
         }
         assertTrue(device.wait(Until.gone(By.text("Show answer")), GONE_TIMEOUT));
-        assertEquals(before + 2, totalReps(deck));
+        assertEquals(before + 2, settledReps(deck, before + 2));
     }
 
     @Test public void everyUnlockAsksAgain() throws Exception {
@@ -138,7 +163,7 @@ public class UnlockGateTest {
             device.wait(Until.findObject(easeButton("Easy")), 10_000).click();
             assertTrue(device.wait(Until.gone(easeButton("Easy")), GONE_TIMEOUT));
         }
-        assertEquals(before + 2, totalReps(deck));
+        assertEquals(before + 2, settledReps(deck, before + 2));
     }
 
     @Test public void holdToSkipNeedsALongHoldAndRecordsNothing() throws Exception {
@@ -375,7 +400,7 @@ public class UnlockGateTest {
             assertTrue(device.wait(Until.gone(easeButton("Good")), GONE_TIMEOUT));
         }
         assertTrue(device.wait(Until.gone(By.text("Show answer")), GONE_TIMEOUT));
-        assertEquals(before + 2, totalReps(deck));
+        assertEquals(before + 2, settledReps(deck, before + 2));
         assertTrue("reminder is cleared by the review", waitForReminder(nm, false));
     }
 
@@ -546,6 +571,13 @@ public class UnlockGateTest {
     }
 
     /** Sum of AnkiDroid's own `reps` counter over all cards in the deck. */
+    /** Answers are held back for a moment in case of Undo: wait for AnkiDroid's count to get there. */
+    private long settledReps(long deck, long expected) throws Exception {
+        long until = System.currentTimeMillis() + ReviewOverlay.UNDO_MS + 20_000;
+        while (totalReps(deck) != expected && System.currentTimeMillis() < until) Thread.sleep(500);
+        return totalReps(deck);
+    }
+
     private long totalReps(long deck) {
         long total = 0;
         List<Long> notes = new ArrayList<>();

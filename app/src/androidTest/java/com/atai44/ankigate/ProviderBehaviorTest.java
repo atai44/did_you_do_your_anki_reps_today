@@ -102,22 +102,16 @@ public class ProviderBehaviorTest {
         assertTrue(card.deckName.startsWith("GateTest::sb"));
     }
 
-    /** A card AnkiDroid won't take an answer for (it isn't the next one) must be reported, not silently dropped. */
-    @Test public void refusedAnswerIsReported() {
-        long a = deck("ta", 3);
+    /** An answer AnkiDroid didn't count (here: the card's review count is already past what we expect) must be reported, not silently dropped. */
+    @Test public void uncountedAnswerIsReported() {
+        long a = deck("ta", 1);
         select(a);
-        long[] second;
-        try (Cursor c = cr.query(Uri.withAppendedPath(BASE, "schedule"), new String[] {"note_id", "ord"}, "limit=2", null, null)) {
-            c.moveToPosition(1);
-            second = new long[] {c.getLong(0), c.getLong(1)};
-        }
-        Anki.Card card = new Anki.Card(second[0], (int) second[1], 4, new String[4], "", "", "", a, "", 0);
+        Anki.Card real = anki.nextCard(Collections.singletonList(a));
+        Anki.Card card = new Anki.Card(real.noteId, real.ord, 4, new String[4], "", "", "", a, "", 99);
         try {
             anki.answer(card, 3, 3000);
-            fail("should have been refused");
-        } catch (IllegalStateException expected) {
-            assertEquals(0, reps(second));
-        }
+            fail("should have been reported");
+        } catch (IllegalStateException expected) { }
     }
 
     /**
@@ -147,6 +141,40 @@ public class ProviderBehaviorTest {
             } finally {
                 prefs.setExcludeNew(false);
             }
+        }
+    }
+
+    /**
+     * Undo holds an answer back while the next card is already showing. So the card after
+     * next must be fetchable without the held ones, and answers must be accepted in either order.
+     */
+    @Test public void cardsCanBeFetchedAheadAndAnsweredLater() {
+        for (boolean selected : new boolean[] {true, false}) {
+            long a = deck("ua" + selected, 3), other = deck("uo" + selected, 1);
+            select(selected ? a : other);
+            java.util.List<Long> decks = Collections.singletonList(a);
+            long t0 = System.currentTimeMillis();
+            Anki.Card first = anki.nextCard(decks);
+            long t1 = System.currentTimeMillis();
+            Anki.Card second = anki.nextCard(decks, first);
+            Anki.Card third = anki.nextCard(decks, second, first);
+            assertNotNull(second);
+            assertNotNull(third);
+            assertFalse(first.same(second));
+            assertFalse(third.same(first) || third.same(second));
+            assertNull("nothing beyond the three", anki.nextCard(decks, first, second, third));
+            long t2 = System.currentTimeMillis();
+            anki.answer(first, 3, 3000);
+            long t3 = System.currentTimeMillis();
+            anki.answer(third, 3, 3000);   // not the top of the queue
+            anki.answer(second, 3, 3000);
+            assertEquals(1, reps(new long[] {first.noteId, first.ord}));
+            assertEquals(1, reps(new long[] {second.noteId, second.ord}));
+            assertEquals(1, reps(new long[] {third.noteId, third.ord}));
+            android.util.Log.i("AnkiJailTiming", "selected=" + selected + " nextCard=" + (t1 - t0) + "ms answer=" + (t3 - t2) + "ms");
+            t0 = System.currentTimeMillis();
+            anki.decks();
+            android.util.Log.i("AnkiJailTiming", "decks=" + (System.currentTimeMillis() - t0) + "ms");
         }
     }
 

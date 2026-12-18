@@ -85,6 +85,24 @@ final class ReviewOverlay {
     private boolean busy, released, answerSide;
     private Anki.Card card;
     private long shownAt;
+
+    /**
+     * AnkiDroid can't take an answer back, so the latest answer is held here and only handed
+     * over when the next card is answered, the session ends, or the Undo chance runs out.
+     */
+    private static final class Pending {
+        final Anki.Card card; final int ease; final long millis; final Trigger trigger;
+        Pending(Anki.Card card, int ease, long millis, Trigger trigger) { this.card = card; this.ease = ease; this.millis = millis; this.trigger = trigger; }
+    }
+    private Pending pending;
+    /** The card to show after the current one, fetched while the current one is being read. */
+    private Anki.Card upNext;
+    private boolean upNextReady, waitingForNext;
+    private TextView undo;
+    private View undoPill;
+    private final Runnable pillTimeout = this::flush;
+    /** How long Undo stays on screen after the last card of a session. */
+    static long UNDO_MS = 4_000;   // not final: tests on a slow emulator lengthen it
     private int done, goal;
     private Trigger trigger = Trigger.UNLOCK;
     private boolean canLeave;
@@ -119,6 +137,7 @@ final class ReviewOverlay {
             listener.closed(trigger, Outcome.NOTHING);
             return true;
         }
+        flush();   // an answer still waiting for its Undo chance goes to AnkiDroid before the next card is asked for
         busy = true;
         this.trigger = trigger;
         this.canLeave = canLeave;
@@ -149,8 +168,9 @@ final class ReviewOverlay {
     /** The service is going away: never show again and remove any window. */
     void release() {
         released = true;
-        io.shutdownNow();
         hide(Outcome.SKIPPED);
+        flush();
+        io.shutdown();   // lets the last answer be saved
     }
 
     private void hide(Outcome outcome) {
@@ -164,6 +184,12 @@ final class ReviewOverlay {
         cardHost = null;
         root = null;
         card = null;
+        undo = null;
+        upNext = null;
+        upNextReady = waitingForNext = false;
+        // Finished normally: leave a moment to take the last answer back. Otherwise save it now.
+        if (outcome == Outcome.DONE && pending != null && !released) showUndoPill();
+        else flush();
         listener.closed(trigger, outcome);
     }
 
@@ -196,6 +222,10 @@ final class ReviewOverlay {
         header.setEllipsize(android.text.TextUtils.TruncateAt.END);
         header.setPadding(dp(16), dp(12), dp(8), dp(12));
         top.addView(header, new LinearLayout.LayoutParams(0, -2, 1));
+        undo = link("Undo");
+        undo.setVisibility(View.GONE);
+        undo.setOnClickListener(v -> undo());
+        top.addView(undo);
         leave = link("Leave");
         leave.setVisibility(canLeave ? View.VISIBLE : View.GONE);
         leave.setOnClickListener(v -> hide(Outcome.LEFT));
@@ -333,8 +363,9 @@ final class ReviewOverlay {
         card = c;
         answerSide = false;
         shownAt = 0;   // the clock starts when the question is actually on screen, see seen()
-        String count = goal > 1 ? (done + 1) + " / " + goal : goal == 0 && done > 0 ? done + " done" : "";
-        header.setText(c.deckName.isEmpty() || count.isEmpty() ? c.deckName + count : c.deckName + "  ·  " + count);
+        header.setText(headerText(c));
+        undo.setVisibility(pending != null ? View.VISIBLE : View.GONE);
+        fetchNext(c);
         render();
         sounds = CardHtml.sounds(c.question);
         play(0, true);
@@ -354,7 +385,11 @@ final class ReviewOverlay {
         buttons.removeAllViews();
         String[] labels = CardHtml.labels(card.buttons);
         boolean times = prefs.showIntervals();
+        boolean[] offered = prefs.answerButtons();
+        boolean any = false;
+        for (String label : labels) any |= offered[position(label)];
         for (int i = 0; i < labels.length; i++) {
+            if (any && !offered[position(labels[i])]) continue;
             int ease = i + 1;
             String time = times && i < card.nextTimes.length ? card.nextTimes[i] : "";
             TextView b = button(time.isEmpty() ? labels[i] : labels[i] + "\n" + time, CardHtml.color(labels[i]));
@@ -387,45 +422,159 @@ final class ReviewOverlay {
         }
     }
 
-    private void answer(int ease) {
-        if (busy) return;
-        busy = true;
-        stopSound();
-        Anki.Card answered = card;
-        long millis = shownAt == 0 ? 0 : Math.min(SystemClock.elapsedRealtime() - shownAt, 60_000);
+    /** Again, Hard, Good, Easy -> 0..3. */
+    private static int position(String label) {
+        switch (label) {
+            case "Again": return 0;
+            case "Hard": return 1;
+            case "Easy": return 3;
+            default: return 2;
+        }
+    }
+
+    /** "12 3 45  ·  Deck  ·  1 / 2": new, learning and review cards left (as AnkiDroid colors them, this card's kind underlined), then the deck and the session. */
+    private CharSequence headerText(Anki.Card c) {
+        android.text.SpannableStringBuilder out = new android.text.SpannableStringBuilder();
+        int[] colors = night ? new int[] {0xFF64B5F6, 0xFFE57373, 0xFF81C784} : new int[] {0xFF1565C0, 0xFFC62828, 0xFF2E7D32};
+        int[] counts = c.counts.clone();
+        // An answer not yet handed to AnkiDroid is still in its numbers.
+        if (pending != null && pending.card.deckId == c.deckId && counts[pending.card.kind] > 0) counts[pending.card.kind]--;
+        for (int i = 0; i < 3; i++) {
+            int at = out.length();
+            out.append(Integer.toString(counts[i]));
+            out.setSpan(new android.text.style.ForegroundColorSpan(colors[i]), at, out.length(), 0);
+            if (i == c.kind) out.setSpan(new android.text.style.UnderlineSpan(), at, out.length(), 0);
+            out.append("  ");
+        }
+        String count = goal > 1 ? (done + 1) + " / " + goal : goal == 0 && done > 0 ? done + " done" : "";
+        if (!c.deckName.isEmpty()) out.append(" ").append(c.deckName);
+        if (!count.isEmpty()) out.append("  ·  ").append(count);
+        return out;
+    }
+
+    /** While this card is being read, fetch the one after it, so answering shows it at once. */
+    private void fetchNext(Anki.Card current) {
+        upNext = null;
+        upNextReady = false;
+        waitingForNext = false;
+        if (goal != 0 && done + 1 >= goal) { upNextReady = true; return; }   // this is the session's last card
         List<Long> deck = prefs.decks();
+        Anki.Card held = pending == null ? null : pending.card;
         io.execute(() -> {
-            String error = null;
             Anki.Card next = null;
+            // If it can't be fetched, the session just ends after this card.
+            try { next = anki.nextCard(deck, current, held); } catch (RuntimeException ignored) { }
+            Anki.Card n = next;
+            main.post(() -> {
+                if (root == null || !(card == current || (pending != null && pending.card == current && waitingForNext))) return;
+                upNext = n;
+                upNextReady = true;
+                if (waitingForNext) { waitingForNext = false; busy = false; advance(); }
+            });
+        });
+    }
+
+    private void answer(int ease) {
+        if (busy || card == null) return;
+        stopSound();
+        long millis = shownAt == 0 ? 0 : Math.min(SystemClock.elapsedRealtime() - shownAt, 60_000);
+        Pending earlier = pending;
+        pending = new Pending(card, ease, millis, trigger);
+        if (earlier != null) save(earlier);
+        done++;
+        if (upNextReady) {
+            advance();
+        } else {   // the next card is still on its way
+            busy = true;
+            waitingForNext = true;
+        }
+    }
+
+    /** After an answer: on to the card fetched meanwhile, or the session is over. */
+    private void advance() {
+        Anki.Card next = upNext;
+        if (next == null) hide(Outcome.DONE);
+        else showQuestion(next);
+    }
+
+    /** Takes back the answer that hasn't gone to AnkiDroid yet and shows its card again. */
+    private void undo() {
+        if (pending == null || busy) return;
+        Anki.Card again = pending.card;
+        trigger = pending.trigger;
+        pending = null;
+        removeUndoPill();
+        done = Math.max(0, done - 1);
+        if (root == null) {   // the session had already closed
+            if (released || !Settings.canDrawOverlays(context)) return;
+            attach();
+        }
+        stopSound();
+        showQuestion(again);
+    }
+
+    /** Hands the held answer, if any, to AnkiDroid. */
+    private void flush() {
+        removeUndoPill();
+        Pending p = pending;
+        pending = null;
+        if (p != null) save(p);
+    }
+
+    private void save(Pending p) {
+        Runnable work = () -> {
+            String error = null;
             try {
-                anki.answer(answered, ease, millis);
+                anki.answer(p.card, p.ease, p.millis);
+                stats.recordAnswer(p.trigger, p.millis);
             } catch (RuntimeException e) {
                 error = e.getMessage() == null || e.getMessage().isEmpty() ? "Couldn't save the answer in AnkiDroid." : e.getMessage();
             }
-            if (error == null) {
-                stats.recordAnswer(trigger, millis);
-                // The answer is saved; if the next card can't be fetched, just end the session.
-                try { if (goal == 0 || done + 1 < goal) next = anki.nextCard(deck); } catch (RuntimeException ignored) { }
-            }
             String problem = error;
-            Anki.Card n = next;
             main.post(() -> {
-                busy = false;
-                if (root == null) return;
-                if (problem != null) {
+                if (problem == null) {
+                    listener.answered();
+                } else if (root != null && status != null) {
                     status.setText(problem);
                     status.setVisibility(View.VISIBLE);
-                    skip.setOnTouchListener(null);
-                    skip.setText("Close");
-                    skip.setOnClickListener(v -> hide(Outcome.SKIPPED));
-                    return;
+                } else {
+                    Toast.makeText(context, problem, Toast.LENGTH_LONG).show();
                 }
-                done++;
-                listener.answered();
-                if (n == null) hide(Outcome.DONE);
-                else showQuestion(n);
             });
-        });
+        };
+        try { io.execute(work); } catch (java.util.concurrent.RejectedExecutionException e) { new Thread(work).start(); }
+    }
+
+    /** A small "Undo" at the bottom of the screen for a few seconds after a session's last card. */
+    private void showUndoPill() {
+        removeUndoPill();
+        TextView pill = new TextView(context);
+        pill.setText("Undo");
+        pill.setTextColor(Color.WHITE);
+        pill.setTextSize(15);
+        pill.setPadding(dp(24), dp(12), dp(24), dp(12));
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(0xE6323232);
+        shape.setCornerRadius(dp(24));
+        pill.setBackground(shape);
+        pill.setOnClickListener(v -> undo());
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, android.graphics.PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        lp.y = dp(96);
+        try {
+            wm.addView(pill, lp);
+            undoPill = pill;
+            main.postDelayed(pillTimeout, UNDO_MS);
+        } catch (RuntimeException e) {
+            flush();
+        }
+    }
+
+    private void removeUndoPill() {
+        main.removeCallbacks(pillTimeout);
+        if (undoPill != null) try { wm.removeViewImmediate(undoPill); } catch (RuntimeException ignored) { }
+        undoPill = null;
     }
 
     /** Skip only works if held for SKIP_HOLD_MS; a ring fills while holding and letting go starts over. */

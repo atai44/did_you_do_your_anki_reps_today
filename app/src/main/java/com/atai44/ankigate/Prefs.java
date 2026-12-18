@@ -61,6 +61,19 @@ final class Prefs {
     boolean showIntervals() { return p.getBoolean("intervals", true); }
     void setShowIntervals(boolean on) { p.edit().putBoolean("intervals", on).apply(); }
 
+    /** Which of Again, Hard, Good, Easy are offered; all four unless the user chose fewer. */
+    boolean[] answerButtons() {
+        String raw = p.getString("answer_buttons", "1111");
+        boolean[] on = new boolean[4];
+        for (int i = 0; i < 4; i++) on[i] = raw.length() != 4 || raw.charAt(i) == '1';
+        return on;
+    }
+    void setAnswerButtons(boolean[] on) {
+        StringBuilder raw = new StringBuilder();
+        for (boolean b : on) raw.append(b ? '1' : '0');
+        p.edit().putString("answer_buttons", raw.toString()).apply();
+    }
+
     int cardsPerUnlock() { return p.getInt("cards", 1); }
     void setCardsPerUnlock(int n) { p.edit().putInt("cards", n).apply(); }
 
