@@ -1,4 +1,4 @@
-[Download APK](https://github.com/atai44/did_you_do_your_anki_reps_today/raw/refs/heads/main/releases/anki-jail-0.8.0.apk)
+[Download APK](https://github.com/atai44/did_you_do_your_anki_reps_today/raw/refs/heads/main/releases/anki-jail-0.9.0.apk)
 
 ## Build
 
