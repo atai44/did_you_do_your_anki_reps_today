@@ -103,10 +103,13 @@ final class ReviewOverlay {
     private TextView undo;
     private final Runnable undoTimeout = this::flush;
     /** How long the last answer of a session can still be taken back (from the notification). */
-    static final long UNDO_MS = 30_000;
+    static final long UNDO_MS = 10_000;
 
     /** True while a finished session's last answer can still be taken back. */
     boolean canUndo() { return pending != null && root == null && !busy; }
+
+    /** AnkiDroid is being opened: it should have the answer now, Undo or not. */
+    void saveHeld() { if (root == null) flush(); }
 
     /** Takes that answer back and shows its card again. */
     void undoLast() { if (canUndo()) undo(); }

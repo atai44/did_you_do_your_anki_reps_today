@@ -57,6 +57,8 @@ public class WatchService extends AccessibilityService {
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        // AnkiDroid coming up must find the last answer already saved.
+        if (event.getPackageName() != null && Anki.PACKAGE.contentEquals(event.getPackageName())) GateService.saveHeld();
         look();
         check();
     }

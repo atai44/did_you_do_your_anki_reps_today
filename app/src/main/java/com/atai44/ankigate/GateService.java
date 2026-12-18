@@ -74,6 +74,12 @@ public class GateService extends Service {
         context.startForegroundService(new Intent(context, GateService.class).setAction(ACTION_UNDO));
     }
 
+    /** Hands AnkiDroid an answer still being held for Undo, if a session has just finished. */
+    static void saveHeld() {
+        GateService s = instance;
+        if (s != null) s.overlay.saveHeld();
+    }
+
     static void stop(Context context) {
         context.stopService(new Intent(context, GateService.class));
     }
