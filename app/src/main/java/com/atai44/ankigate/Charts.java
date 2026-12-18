@@ -74,7 +74,7 @@ final class Charts {
             int most = 1;
             for (int[] day : days) { int sum = 0; for (int x : day) sum += x; most = Math.max(most, sum); }
             // Room for the numbers and for the name written above each axis.
-            float left = Math.max(label.measureText(Integer.toString(most)), label.measureText("a day") - 14 * d) + 6 * d;
+            float left = Math.max(label.measureText(Integer.toString(most)), label.measureText("daily") - 14 * d) + 6 * d;
             float right = getWidth() - Math.max(label.measureText(Long.toString(top)), label.measureText("total") - 14 * d) - 8 * d;
             float topY = 24 * d, bottom = getHeight() - 18 * d, h = bottom - topY;
             int n = days.size();
@@ -113,7 +113,7 @@ final class Charts {
                 c.drawText(Integer.toString(most * i / 2), left - 5 * d, bottom - h * i / 2 + 4 * d, label);
             }
             label.setTextAlign(Paint.Align.LEFT);
-            c.drawText("a day", 0, 11 * d, label);
+            c.drawText("daily", 0, 11 * d, label);
             c.drawText(first, left, getHeight() - 4 * d, label);
             label.setTextAlign(Paint.Align.RIGHT);
             c.drawText(last, right, getHeight() - 4 * d, label);

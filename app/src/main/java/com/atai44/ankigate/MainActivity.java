@@ -333,8 +333,8 @@ public class MainActivity extends Activity {
 
     /** A small title above one thing inside a section. */
     private void caption(String value) {
-        TextView v = text(value, 13);
-        v.setTextColor(getColor(R.color.muted));
+        TextView v = text(value, 16);
+        v.setTextColor(getColor(R.color.ink));
         v.setPadding(0, dp(14), 0, dp(2));
     }
 
