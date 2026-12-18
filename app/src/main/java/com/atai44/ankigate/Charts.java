@@ -73,9 +73,10 @@ final class Charts {
             long top = Math.max(1, total.length == 0 ? 1 : total[total.length - 1]);
             int most = 1;
             for (int[] day : days) { int sum = 0; for (int x : day) sum += x; most = Math.max(most, sum); }
-            float left = label.measureText(Integer.toString(most)) + 6 * d;
-            float right = getWidth() - label.measureText(Long.toString(top)) - 8 * d;
-            float topY = 16 * d, bottom = getHeight() - 18 * d, h = bottom - topY;
+            // Room for the numbers and for the name written above each axis.
+            float left = Math.max(label.measureText(Integer.toString(most)), label.measureText("a day") - 14 * d) + 6 * d;
+            float right = getWidth() - Math.max(label.measureText(Long.toString(top)), label.measureText("total") - 14 * d) - 8 * d;
+            float topY = 24 * d, bottom = getHeight() - 18 * d, h = bottom - topY;
             int n = days.size();
 
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -112,12 +113,15 @@ final class Charts {
                 c.drawText(Integer.toString(most * i / 2), left - 5 * d, bottom - h * i / 2 + 4 * d, label);
             }
             label.setTextAlign(Paint.Align.LEFT);
+            c.drawText("a day", 0, 11 * d, label);
             c.drawText(first, left, getHeight() - 4 * d, label);
             label.setTextAlign(Paint.Align.RIGHT);
             c.drawText(last, right, getHeight() - 4 * d, label);
             label.setTextAlign(Paint.Align.LEFT);
             label.setColor(ink);
             for (int i = 0; i <= 2; i++) c.drawText(Long.toString(top * i / 2), right + 6 * d, bottom - h * i / 2 + 4 * d, label);
+            label.setTextAlign(Paint.Align.RIGHT);
+            c.drawText("total", getWidth(), 11 * d, label);
         }
     }
 

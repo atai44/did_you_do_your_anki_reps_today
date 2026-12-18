@@ -275,11 +275,7 @@ public class MainActivity extends Activity {
 
         // The days in range, oldest first, ending today.
         java.util.TreeMap<String, int[]> daily = stats.daily();
-        int span = range;
-        if (span == 0) {
-            span = 7;
-            if (!daily.isEmpty()) while (span < 3650 && Stats.dayKey(now, span - 1).compareTo(daily.firstKey()) > 0) span++;
-        }
+        int span = span(now, daily.isEmpty() ? null : daily.firstKey());
         List<int[]> days = new ArrayList<>();
         int[] sums = new int[Trigger.values().length];
         for (int back = span - 1; back >= 0; back--) {
@@ -306,7 +302,7 @@ public class MainActivity extends Activity {
             int at = legend.length();
             legend.append("●");
             legend.setSpan(new android.text.style.ForegroundColorSpan(Charts.COLORS[t.ordinal() % Charts.COLORS.length]), at, at + 1, 0);
-            legend.append(' ').append(t.label).append(' ').append(Integer.toString(sums[t.ordinal()]));
+            legend.append(' ').append(t.label);
         }
         if (legend.length() > 0) {
             TextView key = text("", 13);
@@ -314,13 +310,25 @@ public class MainActivity extends Activity {
             key.setTextColor(getColor(R.color.muted));
         }
 
-        List<Long> finished = new ArrayList<>(stats.completions().tailMap(first).values());
-        caption("Finished  ·  " + finished.size() + "/" + span + " days");
+        java.util.TreeMap<String, Long> completions = stats.completions();
+        int finishSpan = span(now, completions.isEmpty() ? null : completions.firstKey());
+        List<Long> finished = new ArrayList<>(completions.tailMap(Stats.dayKey(now, finishSpan - 1)).values());
+        caption("Finished  ·  " + finished.size() + "/" + finishSpan + (finishSpan == 1 ? " day" : " days"));
         if (finished.isEmpty()) {
             text("No finished days yet", 15).setTextColor(getColor(R.color.muted));
         } else {
             root.addView(new Charts.Finish(this, Charts.hours(finished)), new LinearLayout.LayoutParams(-1, dp(120)));
         }
+    }
+
+    /**
+     * How many days, ending today, the chosen range covers for something first recorded on
+     * {@code firstDay}: the week or month, or less if there isn't that much history yet.
+     */
+    private int span(long now, String firstDay) {
+        int recorded = 1;
+        if (firstDay != null) while (recorded < 3650 && Stats.dayKey(now, recorded - 1).compareTo(firstDay) > 0) recorded++;
+        return range == 0 ? recorded : Math.min(range, recorded);
     }
 
     /** A small title above one thing inside a section. */
