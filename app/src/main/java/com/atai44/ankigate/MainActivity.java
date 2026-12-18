@@ -257,8 +257,8 @@ public class MainActivity extends Activity {
         }
         header("Stats", choices);
 
-        caption("Time on");
         TextView on = text("", 22);
+        on.setPadding(0, dp(8), 0, 0);
         on.setTypeface(android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL));
         on.setFontFeatureSettings("tnum");   // digits of equal width, so it doesn't jiggle as it counts
         clock.removeCallbacksAndMessages(null);
@@ -268,6 +268,10 @@ public class MainActivity extends Activity {
                 if (prefs.enabled()) clock.postDelayed(this, 1000);
             }
         });
+
+        TextView where = text("in Anki Jail", 22);
+        where.setTypeface(on.getTypeface());
+        where.setPadding(0, 0, 0, dp(4));
 
         // The days in range, oldest first, ending today.
         java.util.TreeMap<String, int[]> daily = stats.daily();
@@ -288,7 +292,11 @@ public class MainActivity extends Activity {
         long before = stats.beforeDaily();
         for (java.util.Map.Entry<String, int[]> e : daily.headMap(first).entrySet()) for (int n : e.getValue()) before += n;
         java.text.DateFormat date = android.text.format.DateFormat.getMediumDateFormat(this);
-        caption("Cards  ·  " + stats.answered() + " in all");
+        int reviews = 0;
+        for (int n : sums) reviews += n;
+        double perDay = reviews / (double) span;
+        // Every answer counts, so a card answered twice is two reviews.
+        caption("Reviews  ·  " + (perDay >= 10 || perDay == Math.rint(perDay) ? Long.toString(Math.round(perDay)) : String.format(java.util.Locale.US, "%.1f", perDay)) + "/day");
         root.addView(new Charts.Cards(this, days, before, date.format(new java.util.Date(now - (span - 1) * 86_400_000L)), "Today"),
                 new LinearLayout.LayoutParams(-1, dp(170)));
         android.text.SpannableStringBuilder legend = new android.text.SpannableStringBuilder();
@@ -307,7 +315,7 @@ public class MainActivity extends Activity {
         }
 
         List<Long> finished = new ArrayList<>(stats.completions().tailMap(first).values());
-        caption("Finished at");
+        caption("Finished  ·  " + finished.size() + "/" + span + " days");
         if (finished.isEmpty()) {
             text("No finished days yet", 15).setTextColor(getColor(R.color.muted));
         } else {

@@ -9,7 +9,7 @@ import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
 
-/** The two pictures in Stats: cards per day (with the running total) and the hours reviews were finished at. */
+/** The two pictures in Stats: reviews per day (with the running total) and the hours reviews were finished at. */
 final class Charts {
     /** One colour per trigger, in the order of {@link Trigger}. */
     static final int[] COLORS = {0xFF1E88E5, 0xFFF9A825, 0xFF8E24AA, 0xFF00897B, 0xFF3949AB, 0xFF757575};
@@ -71,25 +71,26 @@ final class Charts {
             float d = getResources().getDisplayMetrics().density;
             Paint label = text(this, muted, 11, Paint.Align.LEFT);
             long top = Math.max(1, total.length == 0 ? 1 : total[total.length - 1]);
+            int most = 1;
+            for (int[] day : days) { int sum = 0; for (int x : day) sum += x; most = Math.max(most, sum); }
+            float left = label.measureText(Integer.toString(most)) + 6 * d;
             float right = getWidth() - label.measureText(Long.toString(top)) - 8 * d;
             float topY = 16 * d, bottom = getHeight() - 18 * d, h = bottom - topY;
             int n = days.size();
-            int most = 1;
-            for (int[] day : days) { int s = 0; for (int x : day) s += x; most = Math.max(most, s); }
 
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setColor(grid);
             p.setStrokeWidth(d);
-            for (int i = 0; i <= 2; i++) c.drawLine(0, bottom - h * i / 2, right, bottom - h * i / 2, p);
+            for (int i = 0; i <= 2; i++) c.drawLine(left, bottom - h * i / 2, right, bottom - h * i / 2, p);
 
-            float slot = right / Math.max(1, n), gap = Math.min(4 * d, slot * 0.2f);
+            float slot = (right - left) / Math.max(1, n), gap = Math.min(4 * d, slot * 0.2f);
             for (int i = 0; i < n; i++) {
                 float y = bottom;
                 for (int t = 0; t < days.get(i).length; t++) {
                     float part = h * days.get(i)[t] / most;
                     if (part == 0) continue;
                     p.setColor(COLORS[t % COLORS.length]);
-                    c.drawRect(i * slot + gap / 2, y - part, (i + 1) * slot - gap / 2, y, p);
+                    c.drawRect(left + i * slot + gap / 2, y - part, left + (i + 1) * slot - gap / 2, y, p);
                     y -= part;
                 }
             }
@@ -99,13 +100,19 @@ final class Charts {
             p.setStrokeWidth(2 * d);
             Path line = new Path();
             for (int i = 0; i < n; i++) {
-                float x = (i + 0.5f) * slot, y = bottom - h * total[i] / top;
+                float x = left + (i + 0.5f) * slot, y = bottom - h * total[i] / top;
                 if (i == 0) line.moveTo(x, y); else line.lineTo(x, y);
             }
             c.drawPath(line, p);
 
-            c.drawText(most + " a day", 0, topY - 5 * d, label);
-            c.drawText(first, 0, getHeight() - 4 * d, label);
+            // Left: reviews in a day (the bars). Right: all reviews so far (the line).
+            label.setTextAlign(Paint.Align.RIGHT);
+            for (int i = 0; i <= 2; i++) {
+                if (i == 1 && most % 2 != 0) continue;
+                c.drawText(Integer.toString(most * i / 2), left - 5 * d, bottom - h * i / 2 + 4 * d, label);
+            }
+            label.setTextAlign(Paint.Align.LEFT);
+            c.drawText(first, left, getHeight() - 4 * d, label);
             label.setTextAlign(Paint.Align.RIGHT);
             c.drawText(last, right, getHeight() - 4 * d, label);
             label.setTextAlign(Paint.Align.LEFT);
@@ -129,21 +136,26 @@ final class Charts {
 
         @Override protected void onDraw(Canvas c) {
             float d = getResources().getDisplayMetrics().density;
-            float topY = 16 * d, bottom = getHeight() - 18 * d, h = bottom - topY, slot = getWidth() / 24f;
             int most = 1;
             for (int n : hours) most = Math.max(most, n);
+            Paint label = text(this, muted, 11, Paint.Align.RIGHT);
+            float left = label.measureText(Integer.toString(most)) + 6 * d;
+            float topY = 16 * d, bottom = getHeight() - 18 * d, h = bottom - topY, slot = (getWidth() - left) / 24f;
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setColor(grid);
             p.setStrokeWidth(d);
-            c.drawLine(0, bottom, getWidth(), bottom, p);
+            for (int i = 0; i <= 2; i++) c.drawLine(left, bottom - h * i / 2, getWidth(), bottom - h * i / 2, p);
             p.setColor(accent);
             for (int i = 0; i < 24; i++) {
-                if (hours[i] > 0) c.drawRect(i * slot + d, bottom - h * hours[i] / most, (i + 1) * slot - d, bottom, p);
+                if (hours[i] > 0) c.drawRect(left + i * slot + d, bottom - h * hours[i] / most, left + (i + 1) * slot - d, bottom, p);
             }
-            Paint label = text(this, muted, 11, Paint.Align.LEFT);
-            c.drawText(most + (most == 1 ? " day" : " days"), 0, topY - 5 * d, label);
+            // Left: on how many days.
+            for (int i = 0; i <= 2; i++) {
+                if (i == 1 && most % 2 != 0) continue;
+                c.drawText(Integer.toString(most * i / 2), left - 5 * d, bottom - h * i / 2 + 4 * d, label);
+            }
             label.setTextAlign(Paint.Align.CENTER);
-            for (int i = 0; i < 24; i += 6) c.drawText(String.format(Locale.US, "%02d:00", i), (i + 0.5f) * slot + (i == 0 ? 10 * d : 0), getHeight() - 4 * d, label);
+            for (int i = 0; i < 24; i += 6) c.drawText(String.format(Locale.US, "%02d:00", i), left + (i + 0.5f) * slot + (i == 0 ? 10 * d : 0), getHeight() - 4 * d, label);
         }
     }
 }

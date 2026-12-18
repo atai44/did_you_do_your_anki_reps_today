@@ -120,7 +120,11 @@ final class Progress {
     String title(Context context) {
         int left = remaining();
         if (left == 0) {
-            return finishedAt == 0 ? "No reviews left" : "All done at " + DateFormat.getTimeFormat(context).format(new Date(finishedAt));
+            if (finishedAt == 0) return "No reviews left";
+            // AnkiDroid tells us which cards were reviewed today, not how many times each: so this is cards.
+            int cards = done();
+            String what = cards < 0 ? "All" : cards == 1 ? "1 card" : cards + " cards";
+            return what + " completed at " + DateFormat.getTimeFormat(context).format(new Date(finishedAt));
         }
         return left + " left  ·  ~" + eta(Math.round(left * secondsPerCard));
     }
