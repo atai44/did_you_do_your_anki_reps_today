@@ -102,6 +102,9 @@ public class WatchService extends AccessibilityService {
         for (String id : URL_BARS) {
             List<AccessibilityNodeInfo> found = root.findAccessibilityNodeInfosByViewId(pkg + ":id/" + id);
             if (found == null || found.isEmpty()) continue;
+            // While the address is being typed, the bar holds the browser's guess at what is meant
+            // ("i" becomes "instagram.com"), not where the browser is: wait until it's let go.
+            if (found.get(0).isFocused()) return null;
             CharSequence text = found.get(0).getText();
             return text == null ? "" : host(text.toString());
         }

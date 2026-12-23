@@ -47,8 +47,8 @@ final class Charts {
     }
 
     /**
-     * A bar per day, stacked by what set the review off (scale: top left), and a line for
-     * all cards so far (scale: right edge).
+     * A bar per day, stacked by what set the review off (scale: right), and a line for
+     * all reviews so far (scale: left).
      */
     static final class Cards extends View {
         private final List<int[]> days;
@@ -74,8 +74,8 @@ final class Charts {
             int most = 1;
             for (int[] day : days) { int sum = 0; for (int x : day) sum += x; most = Math.max(most, sum); }
             // Room for the numbers and for the name written above each axis.
-            float left = Math.max(label.measureText(Integer.toString(most)), label.measureText("daily") - 14 * d) + 6 * d;
-            float right = getWidth() - Math.max(label.measureText(Long.toString(top)), label.measureText("total") - 14 * d) - 8 * d;
+            float left = Math.max(label.measureText(Long.toString(top)), label.measureText("total") - 14 * d) + 6 * d;
+            float right = getWidth() - Math.max(label.measureText(Integer.toString(most)), label.measureText("daily") - 14 * d) - 8 * d;
             float topY = 24 * d, bottom = getHeight() - 18 * d, h = bottom - topY;
             int n = days.size();
 
@@ -106,22 +106,21 @@ final class Charts {
             }
             c.drawPath(line, p);
 
-            // Left: reviews in a day (the bars). Right: all reviews so far (the line).
+            // Left: all reviews so far (the line). Right: reviews in a day (the bars).
+            label.setColor(ink);
             label.setTextAlign(Paint.Align.RIGHT);
+            for (int i = 0; i <= 2; i++) c.drawText(Long.toString(top * i / 2), left - 5 * d, bottom - h * i / 2 + 4 * d, label);
+            label.setTextAlign(Paint.Align.LEFT);
+            c.drawText("total", 0, 11 * d, label);
+            label.setColor(muted);
             for (int i = 0; i <= 2; i++) {
                 if (i == 1 && most % 2 != 0) continue;
-                c.drawText(Integer.toString(most * i / 2), left - 5 * d, bottom - h * i / 2 + 4 * d, label);
+                c.drawText(Integer.toString(most * i / 2), right + 6 * d, bottom - h * i / 2 + 4 * d, label);
             }
-            label.setTextAlign(Paint.Align.LEFT);
-            c.drawText("daily", 0, 11 * d, label);
             c.drawText(first, left, getHeight() - 4 * d, label);
             label.setTextAlign(Paint.Align.RIGHT);
             c.drawText(last, right, getHeight() - 4 * d, label);
-            label.setTextAlign(Paint.Align.LEFT);
-            label.setColor(ink);
-            for (int i = 0; i <= 2; i++) c.drawText(Long.toString(top * i / 2), right + 6 * d, bottom - h * i / 2 + 4 * d, label);
-            label.setTextAlign(Paint.Align.RIGHT);
-            c.drawText("total", getWidth(), 11 * d, label);
+            c.drawText("daily", getWidth(), 11 * d, label);
         }
     }
 

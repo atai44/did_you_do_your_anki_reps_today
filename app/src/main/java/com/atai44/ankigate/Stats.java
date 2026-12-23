@@ -216,16 +216,16 @@ final class Stats {
         return String.format(Locale.US, "%04d-%02d-%02d", c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH));
     }
 
-    /** "3 days 4 hours 1 minute 9 seconds", counting up by the second; units before the first that isn't zero are left out. */
+    /** "3d 4h 1m 9s", counting up by the second; units before the first that isn't zero are left out. */
     static String clock(long millis) {
         long s = millis / 1000;
         long[] amounts = {s / 86400, (s / 3600) % 24, (s / 60) % 60, s % 60};
-        String[] units = {"day", "hour", "minute", "second"};
+        String units = "dhms";
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < 4; i++) {
             if (out.length() == 0 && amounts[i] == 0 && i < 3) continue;
             if (out.length() > 0) out.append(' ');
-            out.append(amounts[i]).append(' ').append(units[i]).append(amounts[i] == 1 ? "" : "s");
+            out.append(amounts[i]).append(units.charAt(i));
         }
         return out.toString();
     }
